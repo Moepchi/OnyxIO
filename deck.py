@@ -17,7 +17,7 @@ import darkmount as dm
 import lang, sdhost
 from lang import LANGS, tr
 
-VERSION = '1.8.1'  # raise together with the release tag, the update hint compares against it
+VERSION = '1.8.2'  # raise together with the release tag, the update hint compares against it
 REPO = 'Moepchi/OnyxIO'
 WIN = sys.platform == 'win32'  # everything else is treated as Linux
 FONT = 'arialbd.ttf' if WIN else 'DejaVuSans-Bold.ttf'  # Pillow finds both by name in the system font folders
@@ -1464,6 +1464,8 @@ class App:
         self.select(0)
         root.resizable(False, False)  # fixed size: everything visible, nothing to scale
         self.poll()
+        if WIN:
+            self.pi_watch()
 
     # --- Media Dock: color, clock, idle screen and image sit in the dock's flash and go there only with Apply;
     # time, page name and now playing are sent live by Device.dock_sync
@@ -2556,6 +2558,7 @@ class App:
                 prefs.parent.mkdir(parents=True, exist_ok=True)
                 prefs.write_text(json.dumps({**pr, 'translate': {'enabled': False}}), 'utf-8')
             self.pi_ctx = ctx
+            sdhost.free_profile(prof)
             # ponytail: Linux shows the settings in their own window; embedding would need X11 reparenting
             self.pi_proc = subprocess.Popen([exe, f'--app={url}', f'--user-data-dir={prof}', *PI_FLAGS, '--window-size=600,300',
                                              *(['--window-position=-32000,-32000'] if WIN else [])], start_new_session=not WIN)
@@ -2584,6 +2587,10 @@ class App:
                 return
         if n < 100:
             self.root.after(150, self.pi_embed, proc, n + 1, hwnd)
+
+    def pi_watch(self):  # often enough to see a quick click (a real one is down for 50 ms and more)
+        self.pi_focus()
+        self.root.after(15 if self.pi_proc or self.pi_typing else 200, self.pi_watch)
 
     def pi_focus(self):
         """A click into the embedded page does not move the keyboard focus there by itself (Edge is a foreign child
@@ -2665,8 +2672,6 @@ class App:
         self.status.config(text=tr('Keyboard: {state}', state=self.dev.state))
         on = self.dev.state.startswith(tr('connected'))
         self.dot.config(fg=DIM if not on else ORANGE if tr('error') in self.dev.state else '#3fb950')  # green / trouble / offline
-        if WIN:
-            self.pi_focus()
         self.root.after(100, self.poll)
 
 

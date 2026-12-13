@@ -24,6 +24,25 @@ TYPES = {'.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8'
          '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml',
          '.png': 'image/png', '.jpg': 'image/jpeg', '.gif': 'image/gif', '.woff2': 'font/woff2', '.ttf': 'font/ttf'}
 log = logging.getLogger('sdhost')
+# Windows runs a freshly downloaded exe in a compatibility layer, children inherit it, and Edge then starts itself again
+# without it and exits: we would hold a dead process and never find its window
+os.environ.pop('__COMPAT_LAYER', None)
+
+
+def free_profile(prof):
+    """Windows: end an Edge left over on this profile (1.8.1 and older under the layer above); a new one would only
+    hand its page to it and exit. Every Edge has a message window titled with its profile folder."""
+    if not WIN:
+        return
+    import ctypes
+    from ctypes import wintypes as W
+    u, pid = ctypes.windll.user32, W.DWORD()
+    u.FindWindowExW.argtypes, u.FindWindowExW.restype = [W.HWND, W.HWND, W.LPCWSTR, W.LPCWSTR], W.HWND
+    h = u.FindWindowExW(W.HWND(-3), None, 'Chrome_MessageWindow', str(prof))  # -3 = HWND_MESSAGE
+    if h:
+        u.GetWindowThreadProcessId(W.HWND(h), ctypes.byref(pid))
+        log.info('ending a left-over Edge (%d)', pid.value)
+        subprocess.run(['taskkill', '/F', '/T', '/PID', str(pid.value)], capture_output=True, creationflags=NOWIN)
 
 
 @functools.cache
@@ -264,6 +283,8 @@ class Host:
         args = ([f'http://127.0.0.1:{self.port}/{quote(p["uuid"])}/{quote(p["page"])}?plugin=1'] if p.get('page') else
                 ['-port', str(self.port), '-pluginUUID', p['uuid'], '-registerEvent', 'registerPlugin',
                  '-info', json.dumps(self.info(p))])
+        if p.get('page'):
+            free_profile(PROFILES / p['dir'].name)
         try:
             p['proc'] = subprocess.Popen(p['cmd'] + args, cwd=p['dir'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                          stderr=subprocess.DEVNULL, creationflags=NOWIN)
