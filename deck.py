@@ -17,7 +17,7 @@ import darkmount as dm
 import lang, sdhost
 from lang import LANGS, tr
 
-VERSION = '1.8.0'  # raise together with the release tag, the update hint compares against it
+VERSION = '1.8.1'  # raise together with the release tag, the update hint compares against it
 REPO = 'Moepchi/OnyxIO'
 WIN = sys.platform == 'win32'  # everything else is treated as Linux
 FONT = 'arialbd.ttf' if WIN else 'DejaVuSans-Bold.ttf'  # Pillow finds both by name in the system font folders
@@ -1282,6 +1282,7 @@ class App:
         self.root, self.cfg, self.sel, self.photos, self.ui = root, load(), 0, [None] * 8, queue.Queue()
         self.restart = False  # language switch: start again once closed
         self.dragged = self.ghost = self.pi_proc = self.pi_ctx = None
+        self.pi_typing = False  # the embedded settings page has the keyboard focus
         self.host = sdhost.Host(self.cfg, self.ui.put)  # plugins report back through the UI queue
         self.choices = {label: (a, None) for a, (label, _) in ACTIONS.items()}  # label -> (action id, plugin action)
         self.choices.update({f'Plugin – {label}': ('plugin', au) for label, au in self.host.choices()})
@@ -2584,6 +2585,26 @@ class App:
         if n < 100:
             self.root.after(150, self.pi_embed, proc, n + 1, hwnd)
 
+    def pi_focus(self):
+        """A click into the embedded page does not move the keyboard focus there by itself (Edge is a foreign child
+        window, Tk keeps it): hand it over, and take it back on a click anywhere else in our window."""
+        u = ctypes.windll.user32
+        u.GetAsyncKeyState.restype = ctypes.c_short
+        if not u.GetAsyncKeyState(1) or not (self.pi_proc or self.pi_typing):  # 1 = left button, down now or since the last look
+            return
+        u.FindWindowExW.restype = u.WindowFromPoint.restype = u.GetForegroundWindow.restype = u.GetAncestor.restype = W.HWND
+        edge, p = u.FindWindowExW(W.HWND(self.pi.winfo_id()), None, 'Chrome_WidgetWin_1', None), W.POINT()
+        u.GetCursorPos(ctypes.byref(p))
+        at, top = u.WindowFromPoint(p), u.GetAncestor(W.HWND(self.root.winfo_id()), 2)  # GA_ROOT
+        if not at or u.GetForegroundWindow() != top:
+            return
+        if edge and (at == edge or u.IsChild(W.HWND(edge), W.HWND(at))):
+            self.pi_typing = True
+            u.SetFocus(W.HWND(edge))
+        elif self.pi_typing and u.GetAncestor(W.HWND(at), 2) == top:
+            self.pi_typing = False
+            self.root.focus_lastfor().focus_force()  # the widget just clicked
+
     def draw_tile(self, i, k=None):
         im = render(self.look(k or self.keys[i]))
         self.photos[i] = ImageTk.PhotoImage(im)
@@ -2644,6 +2665,8 @@ class App:
         self.status.config(text=tr('Keyboard: {state}', state=self.dev.state))
         on = self.dev.state.startswith(tr('connected'))
         self.dot.config(fg=DIM if not on else ORANGE if tr('error') in self.dev.state else '#3fb950')  # green / trouble / offline
+        if WIN:
+            self.pi_focus()
         self.root.after(100, self.poll)
 
 
