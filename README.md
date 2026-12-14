@@ -34,6 +34,8 @@ by one user so far. No display keys or Media Dock on that board. Reports welcome
   type text, media / volume, run a command, previous / next page.
 - **Pages** like on a Stream Deck: as many pages of 8 keys as you like; next/previous wrap around.
 - Action list grouped by plugin – **drag an action onto a key** or double-click it.
+- **Game Mode** on a key: one press switches it, with an image for on and off; what it blocks (Windows keys, Alt + Tab, …)
+  is chosen under Settings (Dark Mount only).
 
 ### Stream Deck plugins
 - Runs Elgato Stream Deck plugins (SDK 2) on the display keys: plugins installed by the Stream Deck app are found
@@ -68,6 +70,8 @@ by one user so far. No display keys or Media Dock on that board. Reports welcome
 ### Macros
 - Macros are stored **on the keyboard** and work without this program.
 - Record keyboard and mouse, edit steps and delays, playback once / while held / repeat.
+- **Key assignment:** click any key on the keyboard picture and give it another job: another key or shortcut, media, mouse,
+  Windows functions, lighting, a macro (all stored on the keyboard) or a program, website, text or command (run by OnyxIO). Dark Mount only.
 - Assign a macro to a key or unbind it.
 
 ### Media Dock
@@ -164,6 +168,8 @@ GitHub-Issue.
   Medien / Lautstärke, Befehl ausführen, vorherige / nächste Seite.
 - **Seiten** wie beim Stream Deck: beliebig viele Seiten mit 8 Tasten; vor/zurück läuft im Kreis.
 - Aktionsliste nach Plugin gruppiert – **Aktion auf eine Taste ziehen** oder doppelklicken.
+- **Game Mode** auf einer Taste: ein Druck schaltet um, mit je einem Bild für an und aus; was er sperrt (Windows-Tasten,
+  Alt + Tab, …), steht in den Einstellungen (nur Dark Mount).
 
 ### Stream-Deck-Plugins
 - Führt Elgato-Stream-Deck-Plugins (SDK 2) auf den Displaytasten aus: Plugins der Stream-Deck-App werden automatisch
@@ -192,6 +198,9 @@ GitHub-Issue.
 ### Makros
 - Makros liegen **auf der Tastatur** und funktionieren ohne dieses Programm.
 - Tastatur und Maus aufnehmen, Schritte und Pausen bearbeiten, abspielen einmal / solange gedrückt / wiederholen.
+- **Tastenbelegung:** jede Taste im Tastaturbild anklicken und ihr eine andere Aufgabe geben: andere Taste oder Kürzel,
+  Medien, Maus, Windows-Funktionen, Beleuchtung, Makro (alles auf der Tastatur gespeichert) oder Programm, Website, Text
+  oder Befehl (führt OnyxIO aus). Nur Dark Mount.
 - Makro einer Taste zuweisen oder lösen.
 
 ### Media Dock

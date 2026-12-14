@@ -17,7 +17,7 @@ import darkmount as dm
 import lang, sdhost
 from lang import LANGS, tr
 
-VERSION = '1.8.2'  # raise together with the release tag, the update hint compares against it
+VERSION = '1.9.0'  # raise together with the release tag, the update hint compares against it
 REPO = 'Moepchi/OnyxIO'
 WIN = sys.platform == 'win32'  # everything else is treated as Linux
 FONT = 'arialbd.ttf' if WIN else 'DejaVuSans-Bold.ttf'  # Pillow finds both by name in the system font folders
@@ -40,6 +40,7 @@ ACTIONS = {  # id: (label, hint)
     'multi': (tr('Multi action'), tr('several actions one after another – steps below')),
     'folder': (tr('Folder'), tr('8 keys of its own; double-click opens it here')),
     'back': (tr('Back (leave folder)'), ''),
+    'game': (tr('Game Mode on / off'), tr('blocks the Windows key and more; choose what under Settings')),
     'page_prev': (tr('Previous page'), tr('the last one comes before the first')),
     'page_next': (tr('Next page'), tr('after the last one comes the first again')),
 }
@@ -603,27 +604,33 @@ def fresh(k):  # a copy is its own plugin instance, inside folders too
     return k
 
 
+TPOS = ('', 'top', 'middle', 'bottom')  # title position, '' = automatic
+
+
 def render(k):
     """Key config -> 120x120 image: optional icon on top, title below (or centered); font shrinks to fit.
     'img' (from a plugin) fills the whole key with the title over its lower part.
-    'rot' turns the icon, 'turn' the whole key (degrees clockwise)."""
+    'rot' turns the icon, 'turn' the whole key (degrees clockwise).
+    'pos' puts the title at the top, middle or bottom; without it: below an image, else in the middle."""
     bg = k.get('bg') or '#202020'
     r, g, b = ImageColor.getrgb(bg)
     ink = (0, 0, 0) if r * .299 + g * .587 + b * .114 > 150 else (255, 255, 255)
     im = Image.new('RGBA', (120, 120), ink + (0,))  # transparent content layer; ink as base keeps text edges clean
-    title, top, stroke = k.get('title', ''), 4, 0
+    title, pic, stroke, pos = k.get('title', ''), False, 0, k.get('pos')
     if k.get('img') is not None:
         im.alpha_composite(k['img'].convert('RGBA').resize((120, 120), Image.Resampling.LANCZOS))
-        ink, top, stroke = (255, 255, 255), 80, 2
+        ink, pic, stroke = (255, 255, 255), True, 2
     elif k.get('icon'):
         try:
-            box = 72 if title else 112
+            box = 72 if title and pos != 'middle' else 112
             ic = Image.open(k['icon']).convert('RGBA')
             if k.get('rot'):
                 ic = ic.rotate(-k['rot'], Image.Resampling.BICUBIC, expand=True)
             ic = ImageOps.contain(ic, (112, box))
-            im.alpha_composite(ic, ((120 - ic.width) // 2, 4 + (box - ic.height) // 2))
-            top = 80
+            im.alpha_composite(ic, ((120 - ic.width) // 2, (44 if title and pos == 'top' else 4) + (box - ic.height) // 2))
+            pic = True
+            if pos == 'middle':  # across the icon: outlined, like on a plugin's image
+                ink, stroke = (255, 255, 255), 2
         except OSError:
             pass
     if title:
@@ -631,9 +638,15 @@ def render(k):
         for size in range(40, 7, -2):
             font = ImageFont.truetype(FONT, size)
             x0, y0, x1, y1 = d.multiline_textbbox((0, 0), title, font=font, align='center', stroke_width=stroke)
-            if x1 - x0 <= 112 and y1 - y0 <= 116 - top:
+            if x1 - x0 <= 112 and y1 - y0 <= (36 if pic else 112):
                 break
-        d.multiline_text((60, (top + 116) // 2), title, font=font, anchor='mm', align='center', fill=ink + (255,),
+        pos, y = pos or ('bottom' if pic else 'middle'), 60
+        if pic:
+            y = {'top': 22, 'middle': 60, 'bottom': 98}[pos]
+        elif pos != 'middle':  # no image: right to the edge
+            b = d.multiline_textbbox((60, 60), title, font=font, anchor='mm', align='center')
+            y += 6 - b[1] if pos == 'top' else 114 - b[3]
+        d.multiline_text((60, y), title, font=font, anchor='mm', align='center', fill=ink + (255,),
                          stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
     if k.get('turn'):  # around the center; shrinks only as far as needed so no corner gets cut off
         im = im.rotate(-k['turn'], Image.Resampling.BICUBIC, expand=True)
@@ -747,9 +760,12 @@ class Device(threading.Thread):
         self.hits = {}  # key id -> time of its last press, for Reaktiv / Ripple; memory only, dropped after 3 s
         self.record = None  # fn(key id, down) while the user records a macro or picks a key for one, else None
         self.dock_name = ''  # Media Dock: profile line (the page), now playing ((state, pos, dur, artist, album, title), art)
+        self.on_bound = None  # on_bound(key id): a key was pressed that is assigned to OnyxIO (action Disable on the keyboard)
         self.dock_media, self.on_dock = None, None  # on_dock(step): dock arrow ◀ / ▶ pressed
         self.dock_keys, self.dock_flash = {}, None  # {key index: label} to mirror on the dock; (label, image, time)
+        self.dock_got = None  # fn(image): wants the idle image that is on the dock, read piece by piece (dock_sync)
         self.light = False  # a Light Mount is connected
+        self.game, self.locks, self.on_game = False, None, lambda: None  # Game Mode on, what it blocks (None = unknown)
 
     def run(self):
         misses = 0  # connects in a row without any answer
@@ -766,6 +782,11 @@ class Device(threading.Thread):
                     for key in dm.DISPLAY_KEYS:  # presses must not trigger an OS action of their own
                         if ql.call(0x11, 0x06, key.to_bytes(2, 'little'))[2:] != b'\0':
                             ql.set_binding(key, 0)
+                    try:
+                        self.game, self.locks = ql.game_mode(), ql.game_locks()
+                        self.on_game()
+                    except dm.QLinkError as e:  # some other firmware: everything else still works
+                        log.info('no Game Mode: %s', e)
                 # key events need Macros.StartRecording (IO Center sends the same to both); it streams every keystroke
                 ql.call(0x12, 0x09, bytes.fromhex('0308090b'))
                 self.state, last, dock = tr('connected'), 0, {}
@@ -827,8 +848,17 @@ class Device(threading.Thread):
                         if led and p[0] == 2 and self.lights:  # only when it lights up, never stored or logged
                             self.hits[led] = time.monotonic()
                         continue
+                    if feat == 0x07 and cmd in (1, 2) and len(p) >= 2:  # Game Mode: locks / state changed, by us or Fn keys
+                        if cmd == 1:
+                            self.locks = p[1]
+                        else:
+                            self.game = p[1] == 1
+                        self.on_game()
                     if (feat, cmd) == (0x11, 0x02) and len(p) > 3 and p[3] == 8 and self.on_dock:  # ActionFired, action Profile:
                         self.on_dock({3: 1, 4: -1}.get(p[4] if len(p) > 4 else 0, 0))  # the dock's ▶ (03) / ◀ (04)
+                    if (feat, cmd) == (0x11, 0x02) and len(p) > 3 and p[3] == 0 and self.on_bound and (
+                            int.from_bytes(p[:2], 'little') not in dm.DISPLAY_KEYS):
+                        self.on_bound(int.from_bytes(p[:2], 'little'))
                     if (feat, cmd) == (0x11, 0x02) and len(p) >= 2 and int.from_bytes(p[:2], 'little') in dm.DISPLAY_KEYS:
                         i = int.from_bytes(p[:2], 'little') - 0x6d  # ActionFired = display key press; the InputEvent
                         self.pressed[i] = time.monotonic()  # "pressed" does not always come (seen on Linux), release does
@@ -866,6 +896,20 @@ class Device(threading.Thread):
             sent.update(clock=now, on=on)
         if not sent['on']:
             return
+        if self.dock_got:  # a few pieces per round, so the keys and lights go on meanwhile
+            try:
+                im = None
+                for _ in range(8):
+                    if im is None:
+                        im = next(sent.setdefault('read', ql.dock_read()))
+                if im:
+                    self.dock_got, got = None, self.dock_got
+                    sent.pop('read')
+                    got(im)
+            except dm.QLinkError as e:
+                log.info('dock image: %s', e)
+                self.dock_got = None
+                sent.pop('read', None)
         if self.dock_name != sent.get('name'):
             ql.dock_profile(self.dock_name)
             sent['name'] = self.dock_name
@@ -1080,6 +1124,44 @@ class Nav(ttk.Frame):
             self.paint(row)
 
 
+# Sun Valley draws buttons and fields from image tiles of about 12 px: 35 images per button, 100 ms on a slow GDI and
+# seconds per page. TILES_NOTE remembers those images while the theme loads (and pins the elements' sizes, which follow
+# the image otherwise), TILES_GROW then widens their middle part so that one tile covers a whole button.
+TILES_NOTE = r"""
+rename ::ttk::style ::ttk::style_
+proc ::ttk::style {args} {
+  if {[lrange $args 0 1] eq "element create" && [lindex $args 3] eq "image" && [dict exists [lrange $args 5 end] -border]} {
+    set spec [lindex $args 4]
+    set img [lindex $spec 0]
+    foreach {opt size} [list -width [image width $img] -height [image height $img]] {
+      if {![dict exists [lrange $args 5 end] $opt]} {lappend args $opt $size}
+    }
+    set b [dict get [lrange $args 5 end] -border]
+    foreach i [concat $img [dict values [lrange $spec 1 end]]] {dict set ::onyx_tiles $i $b}
+  }
+  uplevel 1 [list ::ttk::style_ {*}$args]
+}"""
+TILES_GROW = r"""
+dict for {img b} $::onyx_tiles {
+  lassign $b l t
+  if {$t eq ""} {set t $l}
+  set w [image width $img]; set h [image height $img]
+  set mw [expr {$w - 2 * $l}]; set mh [expr {$h - 2 * $t}]
+  if {$mw < 1 || $mh < 1} continue
+  set W [expr {$w + $mw * (480 / $mw)}]; set H [expr {$h + $mh * (64 / $mh)}]
+  set old [image create photo -width $w -height $h]
+  $old copy $img -compositingrule set
+  $img configure -width $W -height $H
+  foreach {x0 x1 X0 X1} [list 0 $l 0 $l  $l [expr {$w - $l}] $l [expr {$W - $l}]  [expr {$w - $l}] $w [expr {$W - $l}] $W] {
+    foreach {y0 y1 Y0 Y1} [list 0 $t 0 $t  $t [expr {$h - $t}] $t [expr {$H - $t}]  [expr {$h - $t}] $h [expr {$H - $t}] $H] {
+      if {$x1 > $x0 && $y1 > $y0} {$img copy $old -from $x0 $y0 $x1 $y1 -to $X0 $Y0 $X1 $Y1 -compositingrule set}
+    }
+  }
+  image delete $old
+}
+unset ::onyx_tiles"""
+
+
 def orange(root):
     """Sun Valley paints its accent (checkboxes, switches, sliders, selections) blue: make it OnyxIO orange."""
     im = Image.open(Path(sv_ttk.__file__).parent / 'theme' / 'spritesheet_dark.png').convert('RGBA')
@@ -1127,11 +1209,16 @@ def popup(root, x, y, entries):
 def dark(root):
     """Dark look: Sun Valley (Windows 11 style ttk theme), classic tk widgets to match, dark Windows title bar."""
     if sv_ttk:
-        sv_ttk.set_theme('dark', root)
+        root.tk.eval('set ::onyx_tiles {}' + TILES_NOTE)
+        try:
+            sv_ttk.set_theme('dark', root)
+        finally:
+            root.tk.eval('rename ::ttk::style {}; rename ::ttk::style_ ::ttk::style')
         try:
             orange(root)
         except (tk.TclError, OSError) as e:  # another sv-ttk version: stays blue
             log.warning('accent: %s', e)
+        root.tk.eval(TILES_GROW)
     else:
         ttk.Style(root).theme_use('clam')
     # no colors in the option database: the theme's tk_setPalette resets every widget whose color matches it
@@ -1286,7 +1373,7 @@ class App:
         self.host = sdhost.Host(self.cfg, self.ui.put)  # plugins report back through the UI queue
         self.choices = {label: (a, None) for a, (label, _) in ACTIONS.items()}  # label -> (action id, plugin action)
         self.choices.update({f'Plugin – {label}': ('plugin', au) for label, au in self.host.choices()})
-        self.bg, self.icon, self.val, self.rot, self.turn = '#202020', '', tk.StringVar(), tk.IntVar(), tk.IntVar()
+        self.bg, self.icons, self.val, self.rot, self.turn = '#202020', ['', ''], tk.StringVar(), tk.IntVar(), tk.IntVar()
         root.title('OnyxIO')
         try:
             root.iconbitmap(default=ICON) if WIN else root.iconphoto(True, ImageTk.PhotoImage(Image.open(ICON)))
@@ -1366,14 +1453,25 @@ class App:
         for r, text in enumerate([tr('Title'), tr('Background'), tr('Image'), tr('Rotate image'), tr('Rotate all'), tr('Action'),
                                   tr('Target / value')], 1):
             ttk.Label(ed, text=text).grid(row=r, column=0, sticky='nw', padx=(0, 8), pady=3)
-        self.title = tk.Text(ed, width=34, height=2, font=('Segoe UI', 10), bg=FIELD, fg=FG, insertbackground=FG,
+        f = ttk.Frame(ed)
+        f.grid(row=1, column=1, columnspan=2, sticky='we', pady=3)
+        self.tpos = ttk.Combobox(f, state='readonly', width=11, values=[tr('Automatic'), tr('Top'), tr('Middle'), tr('Bottom')])
+        self.tpos.pack(side='right', padx=(6, 0))
+        self.tpos.bind('<<ComboboxSelected>>', lambda e: self.preview())
+        self.title = tk.Text(f, width=20, height=2, font=('Segoe UI', 10), bg=FIELD, fg=FG, insertbackground=FG,
                              relief='flat', highlightthickness=1, highlightbackground=LINE, highlightcolor=ORANGE)
-        self.title.grid(row=1, column=1, columnspan=2, sticky='we', pady=3)
+        self.title.pack(side='left', fill='x', expand=True)
         self.title.bind('<KeyRelease>', lambda e: self.preview())
         self.bg_btn = tk.Button(ed, width=6, command=self.pick_bg)
         self.bg_btn.grid(row=2, column=1, sticky='w', pady=3)
-        self.icon_lbl = ttk.Label(ed, width=20)
-        self.icon_lbl.grid(row=3, column=1, sticky='w')
+        ttk.Button(ed, text=tr('Remove'), width=10, command=lambda: (self.set_bg('#202020'), self.preview())).grid(
+            row=2, column=2, sticky='e', pady=3)
+        f = ttk.Frame(ed)
+        f.grid(row=3, column=1, sticky='w')
+        self.ist = self.seen = 0  # the state whose image is edited and previewed; the plugin's state last seen
+        self.st_btn = ttk.Button(f, width=9, command=lambda: (setattr(self, 'ist', 1 - self.ist), self.show_icon(), self.preview()))
+        self.icon_lbl = ttk.Label(f, width=20)
+        self.icon_lbl.pack(side='right')
         f = ttk.Frame(ed)
         f.grid(row=3, column=2, sticky='e', pady=3)
         ttk.Button(f, text=tr('Choose …'), width=10, command=self.pick_icon).pack(side='left', padx=(0, 6))
@@ -1408,6 +1506,7 @@ class App:
             'own plugins go into the “plugins” folder)', n=n, skipped=len(self.host.skipped))).grid(
             row=2, column=0, columnspan=2, sticky='w')
         self.build_keys(nb)
+        self.build_binds(nb)
         self.build_macros(nb)
         self.build_dock(nb)
         f = ttk.Frame(nb)
@@ -1439,11 +1538,23 @@ class App:
         ttk.Checkbutton(f, text=tr('Start with Windows') if WIN else tr('Start at login'), variable=self.auto,
                         command=lambda: autostart(self.auto.get()),
                         style='Switch.TCheckbutton' if sv_ttk else 'TCheckbutton').grid(row=4, column=0, columnspan=2, sticky='w', pady=6)
+        self.gvars = {b: tk.BooleanVar() for b in dm.GAME_LOCKS}
+        self.glabel = ttk.Label(f, text=tr('Game Mode'))
+        self.gchk = [ttk.Checkbutton(f, text=tr(t), variable=self.gvars[b], command=self.set_locks, state='disabled',
+                                     style='Switch.TCheckbutton' if sv_ttk else 'TCheckbutton')
+                     for b, t in dm.GAME_LOCKS.items()]
+        if not light_mount():  # ponytail: never checked on a Light Mount, show it there once somebody has
+            self.glabel.grid(row=5, column=0, columnspan=2, sticky='w', pady=(24, 4))
+            for r, c in enumerate(self.gchk, 6):
+                c.grid(row=r, column=0, columnspan=2, sticky='w', pady=4)
         if light_mount():  # no display keys, no Media Dock -> Lighting, Macros and Settings
-            for i in (0, 3):
+            for i in (0, 2, 4):
                 nb.items[i].pack_forget()
         nb.select(1 if light_mount() else 0)
         self.dev = Device(lambda i: render(self.look(self.keys[i])), self.on_key)
+        self.dev.on_bound = self.bound_key
+        self.dev.dock_got = lambda im: self.ui.put(lambda: self.show_on_dock(im))
+        self.dev.on_game = lambda: self.ui.put(self.game_changed)
         self.dev.on_dock = lambda step: step and self.cfg['dock']['pages'] and self.ui.put(
             lambda: self.goto(self.cfg['page'] + step))
         # plugin extras (sdhost: onyxio.*); with layers the frame reads host.light live, nothing to rebuild
@@ -1460,6 +1571,7 @@ class App:
             self.check_update()
         for i in range(8):
             self.draw_tile(i)
+        self.shown = None  # the keyboard state in the header
         self.show_page()
         self.select(0)
         root.resizable(False, False)  # fixed size: everything visible, nothing to scale
@@ -1499,15 +1611,23 @@ class App:
         ttk.Checkbutton(ed, text=tr('Dock arrows ◀ ▶ switch pages, the page is shown as profile'),
                         variable=self.dk_pages, command=self.dock_switches).grid(row=8, column=0, columnspan=3, sticky='w')
         ttk.Button(ed, text=tr('Apply'), command=self.apply_dock).grid(row=9, column=2, sticky='e', pady=(12, 0))
-        ttk.Label(t, foreground='gray', wraplength=380, text=tr(
+        right = ttk.Frame(t)
+        right.grid(row=0, column=1, sticky='nw', padx=(24, 0))
+        ttk.Label(right, foreground='gray', wraplength=380, text=tr(
             'Color, clock, idle screen and image are stored on the dock and written only with Apply. '
-            'Time, page and what is playing are sent while OnyxIO runs.')).grid(row=0, column=1, sticky='nw', padx=(24, 0))
+            'Time, page and what is playing are sent while OnyxIO runs.')).pack(anchor='w')
+        self.dk_now = ttk.Label(right, compound='bottom')  # the idle image the dock really has, once it was read
+        self.dk_now.pack(anchor='w', pady=(20, 0))
         self.dk_color.config(bg=d['color'], activebackground=d['color'])
         self.dk_clock.current(0 if d['h24'] else 1)
         self.dk_saver.current(d['saver'] - 1)
         self.dk_after.set(d['after'])
         self.dk_off.set(d['off'])
         self.set_dock_image(d['image'])
+
+    def show_on_dock(self, im):
+        self.dk_now_photo = ImageTk.PhotoImage(im)
+        self.dk_now.config(text=tr('On the dock right now:'), image=self.dk_now_photo)
 
     def pick_dock_color(self):
         c = colorchooser.askcolor(self.dk_color.cget('bg'), parent=self.root)[1]
@@ -1552,7 +1672,7 @@ class App:
                 ql.set_dock_config(conf)
             if new:
                 ql.dock_image(0, im)
-                self.ui.put(lambda: (d.update(sent=crc), save(self.cfg)))
+                self.ui.put(lambda: (d.update(sent=crc), save(self.cfg), self.show_on_dock(im)))
         self.dev.jobs.put((job, tr('Media Dock settings applied')))
 
     # --- lighting: the base effect (bottom of the layer list) lives on the keyboard, the layers above it come from OnyxIO
@@ -1574,6 +1694,11 @@ class App:
         self.pv_plan, self.pv_pos, self.pv_names = {}, {}, {}
         self.kb = tk.Canvas(t, width=KB_W, height=KB_H, bg=BG, highlightthickness=0)
         self.kb.grid(row=0, column=0, columnspan=2, sticky='w')
+        # one picture instead of ~300 canvas items: Windows takes about 1 ms per item, 300 of them froze the window
+        self.kb_photo = ImageTk.PhotoImage(Image.new('RGB', (round(KB_W), round(KB_H)), BG))
+        self.kb.create_image(0, 0, image=self.kb_photo, anchor='nw')
+        self.kb_seen = lambda: self.kb.winfo_viewable() and nb.tabs()[nb.cur] is t  # the pages lie on top of each other
+        self.kb_tile = lambda i: (nb.select(0), self.select(i))  # click on a small display key = edit it there
         self.k, self.ox, self.mini_src = 1, 0, [None] * 8  # picture scale and x offset (fixed now)
         for j, ev in enumerate(('<ButtonPress-1>', '<B1-Motion>', '<ButtonRelease-1>')):
             self.kb.bind(ev, lambda e, j=j: self.drag(e, j))
@@ -1611,9 +1736,6 @@ class App:
         self.layer_ed = FxEditor(self.ledit, self.root)
         self.layer_ed.grid(row=1, column=0, columnspan=2, sticky='we')
         ttk.Button(self.ledit, text=tr('Apply'), command=self.apply_layer).grid(row=2, column=1, sticky='e', pady=(12, 0))
-        self.mini_photos = [None] * 8  # the display keys above the numpad, as in the "Tasten" tab; click = edit there
-        for i in range(8):
-            self.kb.tag_bind(f'disp{i}', '<Button-1>', lambda e, i=i: (nb.select(0), self.select(i)))
         self.fill_layers()
         self.preview_start()  # start the live preview if it is on
 
@@ -1642,7 +1764,7 @@ class App:
             self.pv_token = token = object()
         if token is not self.pv_token or not self.pv_on.get() or self.cal is not None:
             return
-        if not self.kb.winfo_viewable():  # another tab is up or the window sits in the tray: idle, keep the chain alive
+        if not self.kb_seen():  # another tab is up or the window sits in the tray: idle, keep the chain alive
             return self.root.after(200, lambda: self.preview_tick(token))
         now = time.monotonic()
         if now - self.pv_rand > PV_PRESS and self.pv_plan:  # a random key "press" so Reactive / Ripple come alive
@@ -1651,11 +1773,10 @@ class App:
                 self.pv_hits[random.choice(keys)] = now
             self.pv_rand = now
         self.pv_hits = {i: v for i, v in self.pv_hits.items() if now - v < 3}
-        for i, p in self.pv_plan.items():
-            n = self.pv_names.get(i)
-            if n:
-                self.kb.itemconfig('led_' + n, fill='#%02x%02x%02x' % led_color(p, now, self.pv_hits.get(i),
-                                                                                self.pv_hits, self.pv_pos))
+        cols = {self.pv_names[i]: led_color(p, now, self.pv_hits.get(i), self.pv_hits, self.pv_pos)
+                for i, p in self.pv_plan.items() if i in self.pv_names}
+        if cols != self.kb_cols:  # a still effect costs nothing
+            self.kb_paint(cols)
         self.root.after(round(1000 / PV_FPS), lambda: self.preview_tick(token))
 
     def cur(self):  # the selected layer, None for the base effect
@@ -1730,35 +1851,47 @@ class App:
     def ky(self, v):
         return (PADY + (v + MT) * U) * self.k
 
-    def draw_mini(self, i):
-        n = max(8, round(MINI * self.k))
-        if self.mini_src[i] is not None:
-            self.mini_photos[i] = ImageTk.PhotoImage(self.mini_src[i].resize((n, n), Image.Resampling.LANCZOS))
-            self.kb.itemconfig(f'dimg{i}', image=self.mini_photos[i])
+    def draw_mini(self, i):  # display key i above the numpad, as in the "Tasten" tab
+        if self.mini_src[i] is not None and i in self.disps:
+            x0, y0, x1, y1 = self.disps[i]
+            self.under.paste(self.mini_src[i].resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS), (x0, y0))
+
+    def kb_paint(self, cols):  # the keyboard picture; cols: LED name -> color, everything else in its still color
+        self.kb_cols, im = cols, self.under.copy()
+        d = ImageDraw.Draw(im)
+        for name, oval, box, fill, edge, w in self.shapes:
+            fill = cols.get(name, fill)
+            (d.ellipse if oval else d.rectangle)(box, fill=fill, outline=edge or fill, width=w)
+        im.paste(self.labels, (0, 0), self.labels)
+        self.kb_photo.paste(im)
 
     def draw_keys(self):
-        c, m = self.kb, self.cfg.get('keymap', {})
+        m = self.cfg.get('keymap', {})
         mine = set(self.cur()['keys']) if self.cur() else set()
         owner = {n: L for L in reversed(self.layers) for n in L['keys']}
         base = self.cfg['light']  # everything without a layer shows the base effect
         look = lambda L, x, y: '#%02x%02x%02x' % led_color({**_prep(L, x, y), 'b': 1}, 0, None)  # still, full bright
         cx, cy, k = self.kx, self.ky, self.k
         r, u, mini = LED_R * k, U * k, MINI * k
-        c.delete('all')
+        size = self.kb_photo.width(), self.kb_photo.height()
+        self.under, self.labels = Image.new('RGB', size, BG), Image.new('RGBA', size)  # below and above the LEDs
+        self.shapes, self.disps = [], {}  # (name, oval, box, still color, outline or None, its width); display key -> box
+        c, t = ImageDraw.Draw(self.under), ImageDraw.Draw(self.labels)
+        px = round(self.kb.winfo_fpixels(f'{10 * k}p'))
+        font, sym = (ImageFont.truetype(f, px) for f in (('segoeui.ttf', 'seguisym.ttf') if WIN else ['DejaVuSans.ttf'] * 2))
         for x0, y0, x1, y1 in FRAME_BOX.values():
-            c.create_rectangle(cx(x0), cy(y0), cx(x1), cy(y1), outline=LINE)
+            c.rectangle((cx(x0), cy(y0), cx(x1), cy(y1)), outline=LINE)
         mid = (cy(-MT) + r + cy(1.25)) / 2  # between the numpad's top LEDs and its keys
-        for i, im in enumerate([] if LM else self.mini_photos):  # the Light Mount has no display keys
+        for i in range(0 if LM else 8):  # the Light Mount has no display keys
             x, y = cx(20.75 + i % COLS), mid + (mini / 2 + 2 * k) * (1 if i >= COLS else -1)
-            c.create_rectangle(x - mini / 2 - 1, y - mini / 2 - 1, x + mini / 2, y + mini / 2, fill=FIELD, outline=LINE,
-                               tags=(f'disp{i}',))
-            c.create_image(x, y, tags=(f'disp{i}', f'dimg{i}'))
+            x, y, n = round(x - mini / 2), round(y - mini / 2), round(mini)
+            self.disps[i] = x, y, x + n, y + n
+            c.rectangle((x - 1, y - 1, x + n, y + n), fill=FIELD, outline=LINE)
             self.draw_mini(i)
         for name, i in FRAMELEDS.items():
             x, y = FRAMEPOS[i]
-            c.create_oval(cx(x) - r, cy(y) - r, cx(x) + r, cy(y) + r, fill=look(owner.get(name, base), x, y),
-                          outline=SEL if name in mine else LINE, width=max(1, 3 * k) if name in mine else 1,
-                          tags=(name, f'led_{name}'))
+            self.shapes.append((name, True, (cx(x) - r, cy(y) - r, cx(x) + r, cy(y) + r), look(owner.get(name, base), x, y),
+                                SEL if name in mine else LINE, round(max(1, 3 * k)) if name in mine else 1))
         seen = set()
         for name, label, x, y, w in KEYS:
             if self.cal is None:
@@ -1766,13 +1899,13 @@ class App:
             else:  # blue = mapped to the LED that is lit now, green = mapped
                 fill = SEL if self.newmap.get(name) == self.cal else '#2e7d32' if name in self.newmap else FIELD
             x0, y0 = cx(x), cy(y)
-            c.create_rectangle(x0 + 2, y0 + (3 if name not in seen else -3), x0 + w * u - 2, y0 + u - 2, fill=fill,
-                               outline=SEL if name in mine else fill, width=max(1, 3 * k),
-                               tags=(name, f'led_{name}') if self.cal is None else (name,))
+            self.shapes.append((name, False, (x0 + 1, y0 + (2 if name not in seen else -4), x0 + w * u - 1, y0 + u - 1), fill,
+                                SEL if name in mine else None, round(max(1, 3 * k))))
             if label and name not in seen:
-                c.create_text(x0 + w * u / 2, y0 + u / 2, text=label, font=('Segoe UI', max(5, round(10 * k))), tags=(name,),
-                              fill='black' if sum(ImageColor.getrgb(fill)) > 380 else FG)
+                t.text((x0 + w * u / 2, y0 + u / 2), label, font=sym if label in '⇧⟵↵' else font, anchor='mm', align='center',
+                       fill='black' if sum(ImageColor.getrgb(fill)) > 380 else FG)
             seen.add(name)
+        self.kb_paint({})
         n = len(KEYNAMES) - len(m)
         self.khint.config(text=(
             tr('LED {led} of {first}–{last} is lit white, everything else is off. Click the key in the picture that is '
@@ -1789,12 +1922,16 @@ class App:
             + (tr(' {n} keys have no LED yet.', n=n) if n else '')))
 
     def tags_at(self, *box):  # key / edge LED names under a point or inside a box on the picture
-        return {g for item in self.kb.find_overlapping(*box) for g in self.kb.gettags(item) if g in KEYPOS or g in FRAMELEDS}
+        (l, r), (o, u) = sorted(box[::2]), sorted(box[1::2])
+        return {name for name, _, (x0, y0, x1, y1), *_ in self.shapes if x0 <= r and l <= x1 and y0 <= u and o <= y1}
 
     def drag(self, e, phase):
         """Like IO Center: click or drag a box = exactly these in the layer, Shift = add them, Ctrl = switch each."""
         if phase == 0:
             self.drag_from = (e.x, e.y)
+            for i, (l, o, r, u) in self.disps.items():
+                if l <= e.x < r and o <= e.y < u:
+                    self.kb_tile(i)
             return
         x0, y0 = self.drag_from
         self.kb.delete('band')
@@ -1942,7 +2079,163 @@ class App:
             k = dict(k, title=AUTO[k['action']])
         if k.get('action') in PAGE and not k.get('title') and not k.get('icon'):
             k = dict(k, title=f'{"◄►"[k["action"] == "page_next"]}\n{self.cfg["page"] + 1}/{len(self.cfg["pages"])}')
+        if k.get('action') == 'game':
+            on = k.get('show', self.dev.game)
+            k = dict(k, icon=on and k.get('icon2') or k.get('icon'))
+            if not k['title'] and not k['icon']:
+                k['title'] = 'Game\nMode\n' + (tr('ON') if on else tr('OFF'))
         return self.host.decorate(k) if k.get('action') == 'plugin' else k
+
+    def game_changed(self):  # Game Mode or its locks changed on the keyboard, or it just connected
+        self.glabel.config(text=tr('Game Mode is on, blocked are:') if self.dev.game else
+                           tr('Game Mode is off. When on, it blocks:'))
+        for b, v in self.gvars.items():
+            v.set(bool(self.dev.locks & b))
+        for c in self.gchk:
+            c.config(state='normal')
+        for i, k in enumerate(self.keys):
+            if k.get('action') == 'game':
+                self.dev.dirty.put((i, True))  # somebody switched it by hand: show it now, not after MIN_GAP
+                self.preview() if i == self.sel else self.draw_tile(i)
+
+    def set_locks(self):
+        bits = sum(b for b, v in self.gvars.items() if v.get()) | self.dev.locks & ~sum(self.gvars)  # keep unknown bits
+        self.dev.jobs.put((lambda ql: ql.game_locks(bits), tr('Game Mode saved')))
+
+    # --- key assignment: any key gets another job. What the keyboard can do itself (BINDS, keys, macros) is stored on it and
+    # works without OnyxIO; programs, websites, text and commands are run by OnyxIO, the key is set to "Disable" there.
+    def build_binds(self, nb):
+        t = ttk.Frame(nb, padding=10)
+        nb.add(t, tr('Key assignment'), '\ue8ab')
+        self.kbind, self.mbind, self.macros, self.bname = {}, {}, [], None  # key id -> action + data, without macros
+        self.bp_photo = ImageTk.PhotoImage(Image.new('RGB', (round(KB_W), round(KB_H)), BG))
+        bp = tk.Label(t, image=self.bp_photo, bd=0)
+        bp.grid(row=0, column=0, sticky='w')
+        bp.bind('<Button-1>', self.bind_click)
+        ttk.Label(t, foreground='gray', text=tr('Click a key to give it another job. Orange = already changed.')).grid(
+            row=1, column=0, sticky='w', pady=(8, 12))
+        ed = ttk.Frame(t)
+        ed.grid(row=2, column=0, sticky='w')
+        ed.columnconfigure(0, minsize=LABEL)
+        self.bhead = ttk.Label(ed, font=('Segoe UI', 11, 'bold'))
+        self.bhead.grid(row=0, column=0, columnspan=2, sticky='w', pady=(0, 8))
+        self.bfuncs = {tr('Normal key'): '', tr('Does nothing'): 0, tr('Other key / shortcut'): 1, tr('Media'): 2,
+                       tr('Mouse'): 3, 'Windows': 7, tr('Keyboard lighting'): 9, tr('Macro'): 10,
+                       **{ACTIONS[a][0]: a for a in ('open', 'url', 'text', 'cmd')}}
+        ttk.Label(ed, text=tr('Action')).grid(row=1, column=0, sticky='w', pady=4)
+        self.bfunc = ttk.Combobox(ed, state='readonly', values=list(self.bfuncs), width=36, height=len(self.bfuncs))
+        self.bfunc.grid(row=1, column=1, sticky='w', pady=4)
+        self.bfunc.bind('<<ComboboxSelected>>', lambda e: (self.bval.set(''), self.bind_widgets()))
+        ttk.Label(ed, text=tr('Target / value')).grid(row=2, column=0, sticky='w', pady=4)
+        self.bval = ttk.Combobox(ed, width=36, height=16)
+        self.bval.grid(row=2, column=1, sticky='w', pady=4)
+        self.bmods, self.bmodv = ttk.Frame(ed), {}
+        for bit, text in ((1, tr('Ctrl')), (2, tr('Shift')), (4, 'Alt'), (8, 'Win')):
+            self.bmodv[bit] = tk.BooleanVar()
+            ttk.Checkbutton(self.bmods, text=text, variable=self.bmodv[bit]).pack(side='left', padx=(0, 8))
+        self.bmods.grid(row=3, column=1, sticky='w')
+        self.bhint = ttk.Label(ed, foreground='gray', wraplength=600)
+        self.bhint.grid(row=4, column=0, columnspan=2, sticky='w', pady=(6, 0))
+        ttk.Button(ed, text=tr('Apply'), command=self.bind_apply).grid(row=5, column=1, sticky='e', pady=(12, 0))
+        self.btargets = {keylabel(n): c for n, c in HID.items() if n in KEYNAMES}
+        self.bind_select(None)
+
+    def bind_choices(self, a):  # what "Target / value" offers: shown text -> data
+        return (self.btargets if a == 1 else {tr(n): d for d, n in dm.BINDS[a].items()} if a in dm.BINDS else
+                {m['name']: m['id'].to_bytes(2, 'little') for m in self.macros} if a == 10 else {})
+
+    def bind_of(self, name):  # -> (function, data or value) of a key as it is now
+        k = self.cfg.get('keymap', {}).get(name)
+        if k in self.mbind:
+            return 10, self.mbind[k].to_bytes(2, 'little')
+        b = self.kbind.get(k)
+        mine = self.cfg.get('binds', {}).get(name)
+        return ('', b'') if b is None else (mine['action'], mine['value']) if b[0] == 0 and mine else (b[0], b[1:])
+
+    def bind_click(self, e):
+        for i, (l, o, r, u) in self.disps.items():
+            if l <= e.x < r and o <= e.y < u:
+                return self.kb_tile(i)
+        self.bind_select(next((n for n in self.tags_at(e.x, e.y, e.x, e.y) if n in HID), self.bname))
+
+    def bind_select(self, name):
+        self.bname = name
+        a, d = self.bind_of(name) if name else ('', b'')
+        self.bhead.config(text=keylabel(name) if name else tr('No key selected'))
+        self.bfunc.set(next((t for t, f in self.bfuncs.items() if f == a and type(f) is type(a)), ''))
+        mods = d[0] if a == 1 else 0
+        for bit, v in self.bmodv.items():
+            v.set(bool((mods | mods >> 4) & bit))
+        self.bval.config(state='normal')
+        if a == 1:
+            d = d[1]
+        self.bval.set(d if isinstance(d, str) else next((t for t, x in self.bind_choices(a).items() if x == d), ''))
+        self.bind_widgets()
+        self.binds_paint()
+
+    def bind_widgets(self):
+        a = self.bfuncs.get(self.bfunc.get())
+        own = isinstance(a, str) and a != ''  # run by OnyxIO
+        self.bval.config(values=list(self.bind_choices(a)), state='normal' if own else 'disabled' if a in ('', 0, None) else 'readonly')
+        self.bmods.grid() if a == 1 else self.bmods.grid_remove()
+        self.bhint.config(text=ACTIONS[a][1] + ' – ' + tr('only works while OnyxIO runs') if own else
+                          tr('Stored on the keyboard, works without OnyxIO too.') if a != '' and a is not None else '')
+
+    def binds_paint(self):
+        im, changed = self.under.copy(), {i for i in (*self.kbind, *self.mbind)}
+        d, m = ImageDraw.Draw(im), self.cfg.get('keymap', {})
+        for name, oval, box, *_ in self.shapes:
+            if not oval:
+                fill = '#a33f08' if m.get(name) in changed else FIELD
+                d.rectangle(box, fill=fill, outline=SEL if name == self.bname else fill, width=3)
+        im.paste(FG, (0, 0), self.labels.getchannel('A'))
+        self.bp_photo.paste(im)
+
+    def bind_apply(self):
+        name, a, text = self.bname, self.bfuncs.get(self.bfunc.get()), self.bval.get().strip()
+        k = self.cfg.get('keymap', {}).get(name)
+        if not name or a is None:
+            return
+        if k is None:
+            return self.bhint.config(text=tr('This key is not known yet: run “Map LEDs …” under Lighting once.'))
+        mods = sum(b for b, v in self.bmodv.items() if v.get())
+        data = text.strip('"') if isinstance(a, str) else self.bind_choices(a).get(text, b'')
+        if a == 1:  # [modifiers][key]; a modifier as the target goes into the modifiers
+            mods, data = (mods, data or 0) if not data or data < 0xE0 else (mods | 1 << data - 0xE0, 0)
+            data = bytes([mods, data]) if mods or data else b''
+        if a not in ('', 0) and not data:
+            return self.bhint.config(text=tr('Please choose or enter a target first.'))
+        own = isinstance(a, str) and a != ''
+        binds = self.cfg.setdefault('binds', {})
+        binds.pop(name, None)
+        if own:
+            binds[name] = {'action': a, 'value': data}
+        save(self.cfg)
+        had = k in self.kbind or k in self.mbind
+        self.kbind.pop(k, None), self.mbind.pop(k, None)
+        if a == '':
+            if had:  # ClearBinding answers InvalidParameter for a key that has none
+                self.dev.jobs.put((lambda ql: ql.call(0x11, 0x03, k.to_bytes(2, 'little')), tr('Key is normal again')))
+        else:
+            act, data = (0, b'') if own or a == 0 else (a, data)
+            if act == 10:
+                self.mbind[k] = int.from_bytes(data, 'little')
+            else:
+                self.kbind[k] = bytes([act]) + data
+            self.dev.jobs.put((lambda ql: ql.set_binding(k, act, data), tr('Key assigned')))
+        self.fill_steps(self.slist.curselection())  # the macro page names its keys
+        self.bind_select(name)
+
+    def bound_key(self, k):  # device thread: a key that OnyxIO has to act for
+        mine = self.cfg.get('binds', {}).get(self.bind_names().get(k))
+
+        def run():
+            try:
+                run_action(mine)
+            except Exception as e:  # user-configured action: report, never kill the device loop
+                self.dev.state = tr('connected, error: {e}', e=e)
+        if mine:
+            threading.Thread(target=run, daemon=True).start()
 
     # --- macros: stored on the keyboard like IO Center does, played by the keyboard itself, bound to keys there ------
     def build_macros(self, nb):
@@ -2022,7 +2315,7 @@ class App:
 
     def load_macros(self):
         def job(ql):
-            ms, binds = ql.macros(), {}
+            ms, binds, rest = ql.macros(), {}, {}
             if LM:
                 binds = lm_binds(ql.call(0x11, 0x01, bytes(2)))
             for k in [] if LM else KEY_LEDS:  # binding ids = key ids; keys without an own binding answer InvalidParameter
@@ -2032,12 +2325,15 @@ class App:
                     continue
                 if b[2:3] == b'\x0a':
                     binds[k] = int.from_bytes(b[3:5], 'little')
-            self.ui.put(lambda: self.macros_loaded(ms, binds))
+                else:
+                    rest[k] = b[2:]
+            self.ui.put(lambda: self.macros_loaded(ms, binds, rest))
         self.dev.jobs.put((job, tr('Macros read')))
 
-    def macros_loaded(self, ms, binds):
-        self.macros, self.mbind = ms, binds
+    def macros_loaded(self, ms, binds, rest=()):
+        self.macros, self.mbind, self.kbind = ms, binds, dict(rest)
         self.fill_macros(self.msel)
+        self.bind_select(self.bname)
 
     def fill_macros(self, sel=None):
         self.mlist.delete(0, 'end')
@@ -2175,6 +2471,8 @@ class App:
         self.mhint.config(text=tr('{key} now triggers “{macro}”.', key=label, macro=self.macros[self.msel]['name']))
         mid = self.macros[self.msel]['id']
         self.mbind[k] = mid
+        self.kbind.pop(k, None)
+        self.bind_select(self.bname)
         self.dev.jobs.put((lambda ql: ql.set_binding(k, 0x0A, mid.to_bytes(2, 'little')), tr('Key assigned')))
         self.fill_steps(self.slist.curselection())
 
@@ -2189,6 +2487,7 @@ class App:
         def job(ql):
             for k in keys:  # ClearBinding: the key is a normal key again; Light Mount: M key back to its media action
                 ql.set_binding(k, 2, bytes([LM_MEDIA[k]])) if LM else ql.call(0x11, 0x03, k.to_bytes(2, 'little'))
+        self.bind_select(self.bname)
         self.dev.jobs.put((job, tr('Keys unbound')))
         self.fill_steps()
 
@@ -2239,6 +2538,9 @@ class App:
                             self.goto(self.cfg['page'] + (1 if a == 'page_next' else -1)))
         elif a == 'plugin':
             self.host.key(i, down)
+        elif a == 'game':
+            if down:  # asks the keyboard, so it is right even if a notification got lost; the key redraws on its answer
+                self.dev.jobs.put((lambda ql: ql.game_mode(not ql.game_mode()), tr('Game Mode switched')))
         elif down:
             threading.Thread(target=self.fire, args=(i,), daemon=True).start()
 
@@ -2255,11 +2557,13 @@ class App:
         self.head.config(text=tr('Key {n}', n=i + 1))
         self.title.delete('1.0', 'end')
         self.title.insert('1.0', k.get('title', ''))
+        self.tpos.current(TPOS.index(k.get('pos', '')))
         self.rot.set(k.get('rot', 0))
         self.turn.set(k.get('turn', 0))
         self.kdock.set(bool(k.get('dock')))
         self.set_bg(k.get('bg') or '#202020')
-        self.set_icon(k.get('icon', ''))
+        self.icons = [k.get('icon', ''), k.get('icon2', '')]
+        self.ist = self.seen = self.key_state()
         a = k.get('action', 'none')
         label = ACTIONS.get(a, ACTIONS['none'])[0]
         if a == 'plugin':
@@ -2278,11 +2582,12 @@ class App:
     def update_value_widget(self):
         a, au = self.action_id()
         self.value.config(values=[tr(m) for m in MEDIA] if a == 'media' else [],
-                          state='readonly' if a == 'media' else 'disabled' if a in ('none', 'plugin', 'multi', *NAV) else 'normal')
+                          state='readonly' if a == 'media' else 'disabled' if a in ('none', 'plugin', 'multi', 'game', *NAV) else 'normal')
         for b in self.browse:
             b.config(state='normal' if a == 'open' else 'disabled')
         pi = a == 'plugin' and self.host.has_pi(au)
         self.hint.config(text=tr('Settings appear below') if pi else ACTIONS.get(a, ('', ''))[1])
+        self.show_icon()
         self.pi_head.config(text=tr('Multi action – steps') if a == 'multi' else tr('Plugin settings'))
         self.stepf.place(relwidth=1, relheight=1) if a == 'multi' else self.stepf.place_forget()
 
@@ -2290,10 +2595,14 @@ class App:
         (a, au), v = self.action_id(), self.val.get().strip()
         if a == 'media':  # shown translated, stored as id
             v = next((m for m in MEDIA if tr(m) == v), v)
-        k = {'title': self.title.get('1.0', 'end-1c').strip(), 'bg': self.bg, 'icon': self.icon,
+        k = {'title': self.title.get('1.0', 'end-1c').strip(), 'bg': self.bg, 'icon': self.icons[0],
              'rot': self.rot.get(), 'turn': self.turn.get(), 'action': a, 'value': au or (v.strip('"') if a == 'open' else v)}
         if self.kdock.get():  # kept out of the config unless on, to stay lean
             k['dock'] = True
+        if self.icons[1] and self.two_states():
+            k['icon2'] = self.icons[1]
+        if self.tpos.current() > 0:
+            k['pos'] = TPOS[self.tpos.current()]
         if a == 'plugin':  # same plugin action keeps its instance id and settings, like moving nothing in Stream Deck
             old = self.keys[self.sel]
             same = old.get('action') == 'plugin' and old.get('value') == au
@@ -2518,10 +2827,10 @@ class App:
             return
         self.action.set(next(l for l, c in self.choices.items() if c == (('plugin', v) if kind == 'p' else (v, None))))
         self.title.delete('1.0', 'end')
-        self.set_icon('')
+        self.icons, self.ist = ['', ''], 0
         self.val.set('')
         self.update_value_widget()
-        if kind == 'p' or v in NAV:  # nothing to fill in: save right away
+        if kind == 'p' or v in (*NAV, 'game'):  # nothing to fill in: save right away
             self.apply()
             self.pi_show()
         else:
@@ -2619,9 +2928,13 @@ class App:
         if k is None:  # the small copy under "Beleuchtung" shows what the key shows, not unsaved edits
             self.mini_src[i] = im
             self.draw_mini(i)
+            self.kb_paint(self.kb_cols)
 
     def preview(self):  # unsaved edits on the selected tile; the keyboard gets them with "Übernehmen"
-        self.draw_tile(self.sel, self.current())
+        if self.key_state() != self.seen:  # the plugin switched: follow it, like the key does
+            self.ist = self.seen = self.key_state()
+            self.show_icon()
+        self.draw_tile(self.sel, dict(self.current(), show=self.ist))
 
     def snap(self, var, v):  # slider catches within 5° of every 45° step, free in between
         n = round(v / 45) * 45
@@ -2644,15 +2957,36 @@ class App:
         self.bg_btn.config(bg=c, activebackground=c)
 
     def pick_icon(self):
+        n = self.ist  # the plugin may switch the state while the dialog is open
         p = filedialog.askopenfilename(parent=self.root, filetypes=[
             (tr('Images'), '*.png *.jpg *.jpeg *.gif *.bmp *.ico *.webp'), (tr('All files'), '*.*')])
         if p:
-            self.set_icon(os.path.normpath(p))
+            self.set_icon(os.path.normpath(p), n)
             self.preview()
 
-    def set_icon(self, p):
-        self.icon = p
-        self.icon_lbl.config(text=Path(p).name if p else tr('(none)'))
+    def set_icon(self, p, n=None):
+        self.icons[self.ist if n is None else n] = p
+        self.show_icon()
+
+    def two_states(self):  # Game Mode and plugin actions like a lamp or a mute key: one image per state
+        a, au = self.action_id()
+        return a == 'game' or a == 'plugin' and au in self.host.owner and len(self.host.owner[au]['actions'][au]['states']) > 1
+
+    def key_state(self):  # 0 or 1: the selected key's state as its plugin or the keyboard last said
+        if self.keys[self.sel].get('action') == 'game':
+            return int(self.dev.game)
+        return min(1, self.host.live.get(self.keys[self.sel].get('context'), {}).get('state', 0))
+
+    def show_icon(self):
+        two = self.two_states()
+        if two:
+            self.st_btn.config(text=tr('State {n}', n=self.ist + 1))
+            self.st_btn.pack(side='left', padx=(0, 6))
+        else:
+            self.ist = 0
+            self.st_btn.pack_forget()
+        p = self.icons[self.ist]
+        self.icon_lbl.config(width=11 if two else 20, text=Path(p).name if p else tr('(none)'))
 
     def pick_target(self, dialog):
         p = dialog(parent=self.root)
@@ -2669,9 +3003,11 @@ class App:
             else:
                 self.dev.dirty.put((i, False))
                 self.preview() if i == self.sel else self.draw_tile(i)
-        self.status.config(text=tr('Keyboard: {state}', state=self.dev.state))
-        on = self.dev.state.startswith(tr('connected'))
-        self.dot.config(fg=DIM if not on else ORANGE if tr('error') in self.dev.state else '#3fb950')  # green / trouble / offline
+        st = self.dev.state
+        if st != self.shown:  # only on a change: setting it 10 times a second kept the window redrawing and hard to move
+            self.shown, on = st, st.startswith(tr('connected'))
+            self.status.config(text=tr('Keyboard: {state}', state=st))
+            self.dot.config(fg=DIM if not on else ORANGE if tr('error') in st else '#3fb950')  # green / trouble / offline
         self.root.after(100, self.poll)
 
 
@@ -2694,6 +3030,13 @@ if __name__ == '__main__':
         assert render({'icon': io.BytesIO(buf.getvalue()), 'rot': 0}).getpixel((20, 60))[0] < 100
         assert render({'icon': io.BytesIO(buf.getvalue()), 'turn': 90}).getpixel((20, 60))[0] > 200
         assert render({'title': 'X' * 30, 'turn': 45}).size == (120, 120)
+        for im in ({}, {'img': Image.new('RGB', (9, 9))}):  # title position: the middle of its white pixels
+            mid = {}
+            for p in TPOS:
+                b = render({**im, 'title': 'ab', 'pos': p}).convert('L').point(lambda v: v > 200 and 255).getbbox()
+                mid[p] = (b[1] + b[3]) / 2
+            assert mid['top'] < 35 and 50 < mid['middle'] < 70 and mid['bottom'] > 85, mid
+            assert mid[''] == mid['bottom' if im else 'middle']  # automatic
         assert render({'img': Image.new('RGBA', (72, 72), 'red'), 'title': 'x'}).getpixel((5, 5))[0] > 200  # full bleed
         shown, ql = ['a'], types.SimpleNamespace(n=0)  # flash guard
         ql.set_key_image = lambda key, jpeg: setattr(ql, 'n', ql.n + 1)
@@ -2721,14 +3064,39 @@ if __name__ == '__main__':
         dev.dock_flash = (dev.dock_flash[0], dev.dock_flash[1], time.monotonic() - DOCK_HOLD - 1)  # expired
         dev.dock_sync(ql, st, time.monotonic())
         assert plays[-1] == (2, 0, 0, '', '', 'Song')  # now playing is back
+        pic, got = Image.new('RGB', (320, 240), 'red'), []  # the dock's idle image arrives over several rounds, once
+        ql.dock_read, dev.dock_got = lambda: iter([None] * 20 + [pic]), got.append
+        for n in range(1, 6):
+            dev.dock_sync(ql, st, time.monotonic())
+            assert len(got) == (n > 2), (n, got)
+        assert got == [pic] and dev.dock_got is None
         root = tk.Tk()  # GUI smoke test without touching the keyboard
         app = App(root, connect=False)
+        if sv_ttk:  # the theme's tiles grew, the buttons did not
+            tile = root.tk.eval('set ttk::theme::sv_dark::I(button-rest)')
+            assert int(root.tk.call('image', 'width', tile)) > 400 and ttk.Button(root, text='x').winfo_reqheight() < 50
         for v, want in ((43, 45), (-131, -135), (30, 30), (178, 180)):
             app.turn.set(v)  # what the slider does before calling its command
             app.snap(app.turn, v)
             assert app.turn.get() == want, (v, app.turn.get())
         globals()['save'] = lambda cfg: None  # nothing below may touch the real deck.json
         assert app.dev.jobs.get_nowait()[1] == 'Macros read' and app.dev.jobs.empty()
+        app.keys[3], before = {'title': '', 'action': 'game', 'icon': 'a.png', 'icon2': 'b.png'}, app.keys[3]  # Game Mode
+        for app.dev.game, want in ((False, 'a.png'), (True, 'b.png')):
+            assert app.look(app.keys[3])['icon'] == want
+        assert app.look({'title': '', 'action': 'game', 'show': 0})['title'].endswith(tr('OFF'))
+        app.on_key(3, True), app.on_key(3, False)  # one press, one switch: on -> off
+        said = []
+        app.dev.jobs.get_nowait()[0](types.SimpleNamespace(game_mode=lambda on=None: said.append(on) or True))
+        assert said == [None, False] and app.dev.jobs.empty()
+        app.dev.locks = 0x3f  # 0x20 is unknown to us and must survive
+        app.game_changed()
+        assert app.dev.dirty.get_nowait() == (3, True) and app.dev.dirty.empty()
+        app.gvars[4].set(False)
+        app.set_locks()
+        app.dev.jobs.get_nowait()[0](types.SimpleNamespace(game_locks=said.append))
+        assert said[-1] == 0x3b
+        app.keys[3], app.dev.game = before, False
         app.layers[:] = []
         app.fill_layers()
         assert app.cur() is None and app.llist.size() == 1  # only the base effect
@@ -2861,13 +3229,22 @@ if __name__ == '__main__':
         app.drag(ev(*pt('Key_A'), 4), 2)  # Ctrl: A off again
         assert app.layers[0]['keys'] == [f'Led_NumpadTop{j}' for j in range(1, 6)] and app.dev.lights(0, {})[5] == (0, 0, 128)
         app.pv_on.set(True)
+        app.kb_cols, seen = None, app.kb_seen
+        assert not seen()  # the keys page covers it: the preview must not draw (it froze the window)
+        app.preview_start()
+        assert app.kb_cols is None
+        app.kb_seen = lambda: True
         app.preview_start()  # one live-preview frame colours the picture from the very same led_color, no crash
-        assert app.pv_names[171] == 'Led_NumpadTop1' and app.kb.itemcget('led_Led_NumpadTop1', 'fill').startswith('#')
+        assert app.pv_names[171] == 'Led_NumpadTop1' and app.kb_cols['Led_NumpadTop1']
+        app.kb_paint({'Led_NumpadTop1': (1, 250, 3)})
+        assert '%d %d %d' % app.kb_photo._PhotoImage__photo.tk.call(app.kb_photo, 'get', *map(int, pt('Led_NumpadTop1'))) == '1 250 3'
+        app.kb_seen = seen
         app.drag(ev(1, 1), 0)
         app.drag(ev(1, 1), 2)  # click into nothing: layer unchanged
         x, y = app.kx(20.75), (app.ky(-MT) + LED_R + app.ky(1.25)) / 2 - MINI / 2 - 2
-        assert app.kb.find_withtag('dimg0') and app.mini_photos[0]
-        assert 'disp0' in {g for it in app.kb.find_overlapping(x, y, x, y) for g in app.kb.gettags(it)}
+        tile, app.kb_tile = [], lambda i: tile.append(i)
+        app.drag(ev(x, y + 4), 0)
+        assert tile == [0] and len(app.disps) == 8  # a click on a small display key opens it
         assert len(app.layers[0]['keys']) == 5
         app.calibrate()
         f = app.dev.lights(0, {})
@@ -2914,6 +3291,42 @@ if __name__ == '__main__':
         app.macros_loaded([{'id': 1, 'name': 'Makro 1', 'mode': 0, 'delay_mode': 2, 'delay': 0,
                             'events': [(2, 0x5C, 135), (3, 0x5C, 0)]}], {30: 1})
         assert app.mkeys.cget('text') == 'A' and app.slist.size() == 2
+        # key assignment: what goes to the keyboard for each kind, and back into the editor
+        assert all(n in lang.DE or n == 'Play/Pause' for t in dm.BINDS.values() for n in t.values())
+        out, jobs = [], app.dev.jobs
+        rec = types.SimpleNamespace(set_binding=lambda k, a, d=b'': out.append((k, a, d.hex())), call=lambda *a: out.append(a))
+
+        def assign(name, func, val='', mods=0):
+            while not jobs.empty():
+                jobs.get()
+            app.bind_select(name)
+            app.bfunc.set(next(t for t, f in app.bfuncs.items() if f == func and type(f) is type(func)))
+            app.bval.set(val)
+            for b, v in app.bmodv.items():
+                v.set(bool(mods & b))
+            out.clear()
+            app.bind_apply()
+            while not jobs.empty():
+                jobs.get()[0](rec)
+            return out[0] if out else None
+        assert assign('Key_Numpad4', 1, keylabel('Key_A'), 3) == (72, 1, '0304')  # Ctrl + Shift + A
+        assert app.bval.get() == keylabel('Key_A') and app.bmodv[1].get() and not app.bmodv[4].get()
+        assert assign('Key_Numpad4', 1, keylabel('Key_LeftCtrl')) == (72, 1, '0100')  # a modifier alone
+        assert assign('Key_Numpad4', 2, tr('Volume up')) == (72, 2, '01')
+        assert assign('Key_Numpad4', 3, tr('Right button')) == (72, 3, '014100')
+        assert assign('Key_Numpad4', 7, tr('Calculator')) == (72, 7, '02') and app.kbind[72] == b'\7\2'
+        assert assign('Key_Numpad4', 7) is None and app.kbind[72] == b'\7\2'  # nothing chosen: nothing sent
+        assert assign('Key_Numpad4', 10, 'Makro 1') == (72, 10, '0100') and app.mbind == {30: 1, 72: 1} and 72 not in app.kbind
+        assert assign('Key_Numpad4', 'url', 'https://a.b') == (72, 0, '') and app.bval.get() == 'https://a.b'
+        ran = threading.Event()
+        with __import__('unittest.mock').mock.patch.dict(globals(), run_action=lambda k: k['value'] == 'https://a.b' and ran.set()):
+            app.bound_key(30), app.bound_key(72)
+            assert ran.wait(2)
+        assert assign('Key_Numpad4', '') == (0x11, 3, b'H\0') and not app.cfg['binds'] and 72 not in app.kbind
+        assert assign('Key_Numpad4', '') is None  # already normal: nothing to clear
+        assert assign('Key_B', 2, tr('Mute')) is None  # no LED map for it
+        app.bind_click(ev(*pt('Key_A')))
+        assert app.bname == 'Key_A' and app.bfuncs[app.bfunc.get()] == 10
         while not app.dev.jobs.empty():
             app.dev.jobs.get_nowait()
         app.add_macro()
@@ -2993,7 +3406,8 @@ if __name__ == '__main__':
         lang.LANG = 'de'
         assert tr('Page {n} / {total}', n=1, total=2) == 'Seite 1 / 2'
         lang.LANG = 'en'
-        root.update()
+        root.after(300, root.quit)  # not update(): on a busy PC the live preview never runs dry, it hung
+        root.mainloop()
         root.destroy()
         use_light_mount()  # last: rebinds the board globals to the Light Mount
         assert len(LM_KEYMAP) == 112 and set(LM_KEYMAP) >= set(KEYNAMES) and LM_KEYMAP['Key_Escape'] == 46

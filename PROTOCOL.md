@@ -56,7 +56,7 @@ alles stammt aus mitgelesenem IO-Center-Verkehr.
 | DFU | 0x02 | **nicht benutzen** |
 | DeviceInfo | 0x03 | GetDeviceInfo 01, GetSerialNumber 02 |
 | Storage | 0x04 | – |
-| Keyboard | 0x07 | GetLayout 01, GetConfig 02, GetState 04 |
+| Keyboard | 0x07 | GetLayout 01, GetConfig 02, SetConfig 03, GetState 04, SetState 05; Notifications ConfigChanged 01, StateChanged 02 |
 | Lightings | 0x10 | GetLightingMode 01, SetLightingMode 02, GetLayersLayout 03, SetLayersLayout 04, GetLayerConfig 05, SetLayerConfig 06, GetLayerMask 07, SetLayerMask 08, GetLayerName 09, SetLayerName 0a, PerformRealtimeUpdates 0d |
 | Bindings | 0x11 | GetBindings 01, SetBinding 02, ClearBinding 03, GetConfig 04, SetConfig 05, GetBinding 06; Notifications BindingsChanged 01, ActionFired 02, ConfigChanged 03 |
 | Macros | 0x12 | GetMacros 01, SetMacros 02, GetMacroConfig 03, SetMacroConfig 04, GetMacroEvents 05, SetMacroEvents 06, GetMacroName 07, SetMacroName 08, StartRecording 09, StopRecording 0a, AbortPlayback 0b; Notifications MacrosChanged 01, MacroConfigChanged 02, MacroEventsChanged 03, MacroNameChanged 04, InputEvent 05 |
@@ -65,6 +65,16 @@ alles stammt aus mitgelesenem IO-Center-Verkehr.
 
 Nicht beobachtete Befehle folgen sehr wahrscheinlich der Namensreihenfolge in der Exe (1-basiert). Die Namen
 stehen dort als UTF-16-Tabelle `GetLightingMode|SetLightingMode|…`. Bevor ein Befehl benutzt wird, gegen einen Mitschnitt prüfen.
+
+## Game Mode (Keyboard, 0x07)
+
+Mitschnitt vom 13.12.2026 (IO Center 1.4.1, Firmware 1.32.0), stimmt mit der Firmware überein.
+
+- `GetConfig` → `[Bits]`, `SetConfig [Bits]`: was der Game Mode sperrt. 01 Umschalt+Tab, 02 Alt+F4, 04 Windows-Tasten, 08 Alt+Tab,
+  10 Feststelltaste; alles = `1f`. Antwort leer, danach Notification ConfigChanged `[sid][Bits]`. Liegt im Flash, also nur auf Klick schreiben.
+- `GetState` → `[00|01]`: Game Mode aus/an. Umgeschaltet wird per Tastenkombination an der Tastatur, dann kommt StateChanged `[sid][00|01]`.
+  IO Center schaltet ihn nie selbst. `SetState [00|01]` stammt aus der Firmware 1.32.0, am 13.12.2026 an der Dark Mount bestätigt
+  (Antwort leer, StateChanged kommt, GetState stimmt, Sperren bleiben). Schreibt ins Flash. Light Mount und ältere Firmware ungeprüft.
 
 ## Displaytasten (Numpad-Modul) → Stream-Deck-Ziel
 
@@ -94,6 +104,14 @@ stehen dort als UTF-16-Tabelle `GetLightingMode|SetLightingMode|…`. Bevor ein 
 - Action-IDs = Reihenfolge der `std::variant` in der Exe, gezählt ab 0:
   `Disable 00, StandardKey 01, Media 02, Mouse 03, OpenFolder 04, OpenFile 05, OpenUrl 06, WindowsShortcut 07,
   Profile 08, Lighting 09, Macros 0a, AltCode 0b, DPI 0c`. Bestätigt sind 00, 02, 06, 07 und 09; 0a wird angenommen und zurückgelesen (`[0a][macroId u16]`).
+- Daten je Aktion (Reihenfolge der Namen in IO Center 1.4.1, gleich in Firmware 1.32.0 und zur Werksbelegung passend; `dm.BINDS`):
+  - 01 StandardKey `[Modifier-Bits wie HID: 1 Strg, 2 Umschalt, 4 Alt, 8 Win, rechts ab 0x10][HID-Usage, 0 = keine]`
+  - 02 Media `[n]`: 1 lauter, 2 leiser, 3 stumm, 4 Mikrofon, 5 vor, 6 zurück, 7 Play/Pause, 8 Stopp, 9 Mixer, 10 Audioausgabe
+  - 03 Mouse `[01][Taste 0-4 | 0x40 = halten][Klickrate]` oder `[02][0 hoch, 1 runter, 2 links, 3 rechts]`
+  - 07 WindowsShortcut `[n]`: 1 Explorer … 21 E-Mail
+  - 09 Lighting `[n]`: 1 Effekt wählen `[Effekt]`, 2/3 nächster/voriger Effekt, 4/5 heller/dunkler
+  - 01, 02, 03, 07, 09 und 00 am 14.12.2026 an einer normalen Taste gesetzt und gleich zurückgelesen.
+  - Bei jeder belegten Taste kommt `ActionFired`, auch bei 00 (Disable). So führt OnyxIO eigene Aktionen aus.
 - `ClearBinding [keyId u16]` entfernt eine eigene Belegung, die Taste ist wieder normal (bestätigt an A = 30; danach liefert GetBinding InvalidParameter).
 - Binding-IDs normaler Tasten = InputEvent-/LED-IDs. GetBinding auf Tasten **ohne** eigene Belegung → InvalidParameter (harmlos).
 - Displaytasten ab Werk (Sicherung in `bindings-backup.txt`):
@@ -120,6 +138,7 @@ Alle Layouts aus IO Centers eigenem Verkehr, Zahlen little-endian, Strings Pasca
 | `GetConfig 02` / `SetConfig 03` | 9 Byte `[R G B][Uhr 0=12h 1=24h][Leerlauf 1=Uhr 2=Bild][nach s u16][aus nach s u16, 0=nie]`, Werkszustand `dc4d0001011e000000`. `SetConfig` braucht bis ~0,7 s (Flash). Den Leerlaufwert 0 („Disabled“) kennt IO Centers Enum, sendet ihn aber nie – Deck auch nicht. |
 | `SetDateTime 05` | u64 lokale Uhrzeit als Unix-Sekunden (`time() + tm_gmtoff`), IO Center schickt sie jede Minute |
 | `SetImage 07` | `[typ u8][offset u32][chunk]`; zuerst der Header allein `[gesamt u32][w u16][h u16][format 01]` (9 Byte), dann Pixel in 248-Byte-Stücken. Pixel RGB565 little-endian (`RRRRRGGG GGGBBBBB`, Low-Byte zuerst). Typ 0 = Leerlaufbild 320×240 (153609 Byte, bleibt nach dem Abstecken = Flash), Typ 1 = Cover 70×70 (9809 Byte, IO Center schickt es bei jedem Titelwechsel und bekommt dabei manchmal `InvalidParameter`). |
+| `GetImage 06` | `[typ u8][offset u32][anzahl u32]` → Bytes ab Offset, Aufbau wie `SetImage` (erst 9 Byte Header). Am Gerät geprüft (14.12.2026), 1,4 s mit 248-Byte-Stücken. **Anzahl nie größer:** die Firmware prüft sie nicht |
 | `SetProfileInfo 09` | Pascal-String, im Dock-Menü „Profil“ |
 | `SetPlaybackInfo 0b` | `[state u8: 0 Stopp, 1 läuft, 2 Pause][pos s u16][dauer s u16]` + Pascal Künstler, Album, Titel; IO Center sendet nur bei Status- oder Titelwechsel, das Dock zählt selbst weiter |
 

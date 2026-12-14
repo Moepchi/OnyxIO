@@ -223,6 +223,16 @@ class QLink:
         self.call(0x10, 0x06, b'\0' + cfg)  # SetLayerConfig
         self.call(0x10, 0x02, b'\1')  # SetLightingMode: on-device effect (03 would wait for a PC stream)
 
+    def game_mode(self, on=None):  # -> is it on; on=True/False switches it first (kept in flash, like its key combination)
+        if on is not None:
+            self.call(0x07, 0x05, bytes([on]))
+        return self.call(0x07, 0x04)[:1] == b'\1'
+
+    def game_locks(self, bits=None):  # -> what Game Mode blocks, see GAME_LOCKS; bits writes it (flash)
+        if bits is not None:
+            self.call(0x07, 0x03, bytes([bits]))
+        return self.call(0x07, 0x02)[0]
+
     def show_leds(self, leds):
         """Realtime colors {ledId: (r, g, b)}, needs SetLightingMode 03. Same framing as IO Center: at most 40 entries
         `03 [id u16][R G B]` per call, a single `00` commit at the end. The device accepts any id without complaint."""
@@ -262,6 +272,24 @@ class QLink:
         for off in range(9, len(data), 248):
             self.call(0x21, 0x07, struct.pack('<BI', kind, off) + data[off:off + 248])
 
+    def dock_read(self):
+        """GetImage [kind][offset u32][count u32]: the idle image on the dock, as a generator so that the caller can do
+        other work between the pieces; yields None until the PIL image is complete. Read from the dock's firmware: it
+        never checks the count (a large one would overrun its memory), so it stays at SetImage's 248 bytes."""
+        from PIL import Image
+        size, w, h, fmt = struct.unpack('<IHHB', self.call(0x21, 0x06, struct.pack('<BII', 0, 0, 9))[:9])
+        if (size, w, h, fmt) != (153609, 320, 240, 1):
+            raise QLinkError(f'dock image {size} {w}x{h} {fmt}')
+        raw = b''
+        while len(raw) < size - 9:
+            n = min(248, size - 9 - len(raw))
+            part = self.call(0x21, 0x06, struct.pack('<BII', 0, 9 + len(raw), n))
+            if len(part) < n:
+                raise QLinkError(f'dock image: {len(part)} of {n} bytes')
+            raw += part[:n]  # a report may carry padding
+            yield None
+        yield Image.frombytes('RGB', (w, h), raw, 'raw', 'BGR;16')
+
 
 def pascal(s):  # [len u8][UTF-8], cut on a character boundary
     b = s.encode()[:120].decode('utf-8', 'ignore').encode()
@@ -282,9 +310,27 @@ DIRECTIONS = ['Up', 'Down', 'Left', 'Right', 'Clockwise', 'Counterclockwise']
 RAINBOW = ['#ff0000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff', '#ff0000']
 
 
+GAME_LOCKS = {1: 'Shift + Tab', 2: 'Alt + F4', 4: 'Windows keys', 8: 'Alt + Tab', 16: 'Caps Lock'}  # bit -> blocked
+
+
+# What a key can do by itself (Bindings action -> {data: name}); order of IO Center's enums, same as in the firmware
+BINDS = {2: {bytes([i + 1]): n for i, n in enumerate((
+             'Volume up', 'Volume down', 'Mute', 'Mute microphone', 'Next track', 'Previous track', 'Play/Pause', 'Stop'))},
+         3: {**{bytes([1, 0x40 | i, 0]): n for i, n in enumerate((  # 40 = held as long as the key, no auto-click
+             'Left button', 'Right button', 'Wheel button', 'Forward button', 'Back button'))},
+             **{bytes([2, i]): n for i, n in enumerate(('Wheel up', 'Wheel down', 'Wheel left', 'Wheel right'))}},
+         7: {bytes([i + 1]): n for i, n in enumerate((
+             'File Explorer', 'Calculator', 'Task Manager', 'Lock PC', 'Shut down PC', 'Sleep', 'Hibernate', 'Snipping Tool',
+             'Notepad', 'Paint', 'Airplane mode', 'Xbox Game Bar', 'Windows settings', 'Refresh (F5)', 'Task view',
+             'Close window (Alt + F4)', 'Copy', 'Paste', 'Cut', 'Browser', 'E-mail'))},
+         9: {bytes([i + 2]): n for i, n in enumerate(('Next effect', 'Previous effect', 'Brighter', 'Darker'))}}
+
+
 def layer_config(effect, direction, brightness, speed, colors):
     """Lightings layer config: [effect][dir][brightness %][speed %][colorMode] + colors.
     colorMode 00 = one color, 01 = two (Reaktiv: pressed, resting), 02 = gradient [n] n x [R G B pos %]."""
+    if effect == 0 and len(colors) == 2:  # Static knows one color or a gradient, IO Center 1.4.1 quits on two
+        colors = colors[:1]
     rgb = [bytes.fromhex(c.lstrip('#')) for c in colors]
     head = bytes([effect, direction, brightness, speed])
     if len(rgb) < 3:
@@ -355,6 +401,7 @@ if __name__ == '__main__':
         '020464320207ff000000ffff001000ff002100ffff320000ff42ff00ff53ff000063')
     assert layer_config(4, 0, 100, 40, ['#1e1e1e', '#7e1212']) == bytes.fromhex('04006428011e1e1e7e1212')
     assert layer_config(0, 0, 100, 50, ['#ff2800']) == bytes.fromhex('0000643200ff2800')
+    assert layer_config(0, 0, 100, 50, ['#ff2800', '#ffffff']) == bytes.fromhex('0000643200ff2800')
     sent = []  # realtime framing like IO Center's 74-LED frames: 40 entries, then 34 + commit
     fake = types.SimpleNamespace(call=lambda f, c, p: sent.append(p))
     QLink.show_leds(fake, {i: (1, 2, 3) for i in range(74)})
@@ -371,8 +418,22 @@ if __name__ == '__main__':
     QLink.dock_image(fake, 0, Image.new('RGB', (320, 240), (255, 0, 0)))
     assert sent[0][2] == bytes.fromhex('0000000000' '095802004001f00001') and sent[1][2][:7] == bytes.fromhex('00090000' '0000f8')
     assert sum(len(p) - 5 for *_, p in sent) == 153609 and len(sent) == 1 + 620
+    sent.clear()  # and back again: what was sent is what is read
+    im = Image.linear_gradient('L').resize((320, 240)).convert('RGB')
+    im.paste((255, 0, 0), (0, 0, 9, 9))
+    im.paste((0, 0, 255), (9, 0, 18, 9))
+    data = dock_rgb565(im)
+    fake.call = lambda f, c, p: data[int.from_bytes(p[1:5], 'little'):][:int.from_bytes(p[5:], 'little')]
+    *wait, back = QLink.dock_read(fake)
+    assert set(wait) == {None} and back.getpixel((2, 2)) == (255, 0, 0) and back.getpixel((12, 2)) == (0, 0, 255)
+    assert dock_rgb565(back) == data
     if len(sys.argv) > 1 and sys.argv[1] == 'test':
         ql, sent = QLink.__new__(QLink), []
+        ql.call = lambda *a: sent.append(a)
+        ql.call = lambda *a: sent.append(a) or b'\1'  # Game Mode: the state bytes IO Center's log and the keyboard showed
+        assert ql.game_mode(False) and ql.game_locks(0x1e) == 1
+        assert sent == [(7, 5, b'\0'), (7, 4), (7, 3, b'\x1e'), (7, 2)]
+        sent.clear()
         ql.call = lambda *a: sent.append(a)
         for ql.light in (True, False):  # Light Mount has no 0x20: it must get Root.KeepAlive
             ql.keep_alive()

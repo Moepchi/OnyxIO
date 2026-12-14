@@ -248,14 +248,15 @@ class Host:
         if not p:
             return dict(k, title=k.get('title') or tr('Plugin\nmissing'))
         a, lv = p['actions'][k['value']], self.live.get(k.get('context'), {'state': 0, 'img': {}, 'title': {}})
-        s = min(lv['state'], len(a['states']) - 1)
-        out = dict(k, title=k.get('title') or lv['title'].get(s, lv['title'].get(None)) or a['states'][s]['title'])
+        s = min(k.get('show', lv['state']), len(a['states']) - 1)  # 'show': the editor looks at this state
+        own = s and k.get('icon2') or k.get('icon')  # without a second image the first one is for both states
+        out = dict(k, icon=own, title=k.get('title') or lv['title'].get(s, lv['title'].get(None)) or a['states'][s]['title'])
         img = lv['img'].get(s, lv['img'].get(None))
-        if img is None and not k.get('icon') and a['states'][s]['img']:
+        if img is None and not own and a['states'][s]['img']:
             img = load_img(a['states'][s]['img'])
         if img is not None:
             out['img'] = img
-        elif not k.get('icon'):
+        elif not own:
             out['icon'], out['title'] = a['icon'] and str(a['icon']), out['title'] or a['name']
         return out
 
@@ -534,6 +535,8 @@ if __name__ == '__main__' and __import__('sys').argv[1:2] == ['test']:
     host.light['x'] = {'all': (255, 0, 0)}
     host.key(0, False)  # release flips a two-state key
     assert host.live['c1']['state'] == 1 and recv(f)['event'] == 'keyUp'
+    two = dict(host.keys[0], icon='a.png', icon2='b.png')  # state 1 shows the second image, 'show' overrides
+    assert [host.decorate(x)['icon'] for x in (two, dict(two, show=0), dict(two, icon2=''))] == ['b.png', 'a.png', 'a.png']
     bad = socket.create_connection(('127.0.0.1', host.port))  # a website must not get in
     bad.sendall(f'GET / HTTP/1.1\r\nHost: 127.0.0.1:{host.port}\r\nOrigin: https://evil.example\r\nUpgrade: websocket\r\n\r\n'.encode())
     assert bad.recv(64).startswith(b'HTTP/1.1 403')
