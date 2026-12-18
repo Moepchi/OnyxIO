@@ -71,7 +71,8 @@ by one user so far. No display keys or Media Dock on that board. Reports welcome
 - Macros are stored **on the keyboard** and work without this program.
 - Record keyboard and mouse, edit steps and delays, playback once / while held / repeat.
 - **Key assignment:** click any key on the keyboard picture and give it another job: another key or shortcut, media, mouse,
-  Windows functions, lighting, a macro (all stored on the keyboard) or a program, website, text or command (run by OnyxIO). Dark Mount only.
+  Windows functions, lighting, a macro (all stored on the keyboard) or a program, website, text or command (run by OnyxIO).
+  On the Light Mount macros go on M1–M5 only.
 - Assign a macro to a key or unbind it.
 
 ### Media Dock
@@ -200,7 +201,7 @@ GitHub-Issue.
 - Tastatur und Maus aufnehmen, Schritte und Pausen bearbeiten, abspielen einmal / solange gedrückt / wiederholen.
 - **Tastenbelegung:** jede Taste im Tastaturbild anklicken und ihr eine andere Aufgabe geben: andere Taste oder Kürzel,
   Medien, Maus, Windows-Funktionen, Beleuchtung, Makro (alles auf der Tastatur gespeichert) oder Programm, Website, Text
-  oder Befehl (führt OnyxIO aus). Nur Dark Mount.
+  oder Befehl (führt OnyxIO aus). Auf der Light Mount gehen Makros nur auf M1–M5.
 - Makro einer Taste zuweisen oder lösen.
 
 ### Media Dock

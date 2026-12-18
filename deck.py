@@ -17,7 +17,7 @@ import darkmount as dm
 import lang, sdhost
 from lang import LANGS, tr
 
-VERSION = '1.9.1'  # raise together with the release tag, the update hint compares against it
+VERSION = '1.10.0'  # raise together with the release tag, the update hint compares against it
 REPO = 'Moepchi/OnyxIO'
 WIN = sys.platform == 'win32'  # everything else is treated as Linux
 FONT = 'arialbd.ttf' if WIN else 'DejaVuSans-Bold.ttf'  # Pillow finds both by name in the system font folders
@@ -254,6 +254,22 @@ LM_KEYS = ('Dial Escape F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 PrintScreen Scrol
 LM_KEYMAP = {'Key_' + n: 45 + i for i, n in enumerate(LM_KEYS) if n != '_'}
 # Light Mount M1-M5: binding ids 2-6 and their factory media action (GetBindings: PlayPause, Next, Prev, Stop, MicMute)
 LM_MEDIA = dict(zip(range(2, 7), (7, 5, 6, 8, 4)))
+# Light Mount binding ids 1-114 in this order, from IO Center's manifest; 8 of them seen in captures. Not assignable
+# here (_): Fn and turning the dial
+LM_BIND = {'Key_' + n: i for i, n in enumerate((
+    'Escape M1 M2 M3 M4 M5 GraveAccentAndTilde Tab CapsLock Enter LeftCtrl 1 Q A Z LeftGui 2 W S X LeftAlt F1 3 E D C '
+    'LeftShift F2 4 R F V F3 5 T G B F4 6 Y H Space N 7 U J M Backslash F5 8 I K CommaAndLessThan F6 9 O L '
+    'PeriodAndBiggerThan F7 0 P SemicolonAndColon SlashAndQuestionMark F8 MinusAndUnderscore BracketLeft '
+    'ApostropheAndDoubleQuote RightAlt F9 EqualsAndPlus BracketRight NumpadEnter RightGui F10 _ F11 Backspace RightShift '
+    'RightCtrl F12 Insert Delete LeftArrow PrintScreen Home End UpArrow DownArrow ScrollLock PageDown PageUp RightArrow '
+    'PauseBreak NumLock Numpad7 Numpad4 Numpad1 Numpad0 NumpadSlash Numpad8 Numpad5 Numpad2 NumpadAsterisk Numpad9 '
+    'Numpad6 Numpad3 NumpadPeriodAndDelete NumpadMinus NumpadPlus _ _ Dial NonUsTilde NonUsBackslash').split(), 1) if n != '_'}
+
+
+def swap_iso(i):
+    """Dark Mount: LED id <-> key id (bindings, InputEvent). The same number, except that an ISO board's firmware swaps
+    the LEDs of Enter (key 41, LED 28) and # (key 28, LED 41)."""
+    return {28: 41, 41: 28}.get(i, i) if not LM and 'Key_NonUsTilde' in KEYNAMES else i
 
 
 def use_light_mount():  # rebind the board globals to the Light Mount; positions in key units from IO Center's picture
@@ -301,13 +317,21 @@ HINT = tr('Recording appends at the end. Several steps: Shift/Ctrl-click.')
 MODES, DELAYS = [tr('Once'), tr('Hold (while pressed)'), tr('Repeat')], [tr('None'), tr('Fixed'), tr('As recorded')]
 
 
-def lm_binds(b):  # Light Mount GetBindings [offset u16] -> [count u16][id u16][action][data] -> {key id: macro id}
-    out, i = {}, 2  # media 02 + 1 byte, macro 0a + u16 (as in SetBinding); ponytail: first page only, 5 M keys fit
-    while i + 3 < len(b) and b[i + 2] in (2, 0x0A):
-        if b[i + 2] == 0x0A:
-            out[int.from_bytes(b[i:i + 2], 'little')] = int.from_bytes(b[i + 3:i + 5], 'little')
-        i += 4 if b[i + 2] == 2 else 5
+def parse_binds(b):  # GetBindings: [count u16] + [key id u16][action][data], all in one answer -> {key id: action + data}
+    out, i = {}, 2
+    for _ in range(int.from_bytes(b[:2], 'little')):
+        act, sub = b[i + 2], b[i + 3] if i + 3 < len(b) else 0
+        n = {0: 0, 1: 2, 2: 1, 3: 3 if sub == 1 else 2, 6: 1 + sub, 7: 1, 8: 17 if sub == 1 else 1,
+             9: 2 if sub == 1 else 1, 10: 2}.get(act)
+        if n is None:  # an action of unknown length: what follows can't be read
+            break
+        out[int.from_bytes(b[i:i + 2], 'little')] = b[i + 2:i + 3 + n]
+        i += 3 + n
     return out
+
+
+def unbind(ql, k):  # the key is a normal key again; the Light Mount's M keys get their media action back
+    ql.set_binding(k, 2, bytes([LM_MEDIA[k]])) if LM and k in LM_MEDIA else ql.call(0x11, 0x03, k.to_bytes(2, 'little'))
 
 
 def keylabel(name):
@@ -850,6 +874,8 @@ class Device(threading.Thread):
                             self.record(led, p[0] == 2)
                         if led and p[0] == 2 and self.lights:  # only when it lights up, never stored or logged
                             self.hits[led] = time.monotonic()
+                        if (feat, cmd) == (0x11, 0x02) and len(p) > 3 and p[3] == 0 and self.on_bound:
+                            self.on_bound(int.from_bytes(p[:2], 'little'))
                         continue
                     if feat == 0x07 and cmd in (1, 2) and len(p) >= 2:  # Game Mode: locks / state changed, by us or Fn keys
                         if cmd == 1:
@@ -870,10 +896,10 @@ class Device(threading.Thread):
                         key = int.from_bytes(p[1:3], 'little')
                         rec = self.record  # only while the user asked for it (Makros: Aufnehmen / Taste zuweisen)
                         if rec and key not in dm.DISPLAY_KEYS:
-                            rec(key, p[0] == 8)
+                            rec(swap_iso(key), p[0] == 8)
                         if key not in dm.DISPLAY_KEYS:  # any other key: only when it lights up, never stored or logged
-                            if p[0] == 8 and self.lights and key in KEY_LEDS:  # key id == LED id (checked)
-                                self.hits[key] = time.monotonic()
+                            if p[0] == 8 and self.lights and key in KEY_LEDS:
+                                self.hits[swap_iso(key)] = time.monotonic()
                         elif p[0] == 9:  # display key released; its press came as ActionFired above
                             self.on_key(key - 0x6d, False)
             except Exception as e:  # unplugged, standby, or a bad plugin image: never let the session thread die
@@ -1550,8 +1576,8 @@ class App:
             self.glabel.grid(row=5, column=0, columnspan=2, sticky='w', pady=(24, 4))
             for r, c in enumerate(self.gchk, 6):
                 c.grid(row=r, column=0, columnspan=2, sticky='w', pady=4)
-        if light_mount():  # no display keys, no Media Dock -> Lighting, Macros and Settings
-            for i in (0, 2, 4):
+        if light_mount():  # no display keys, no Media Dock
+            for i in (0, 4):
                 nb.items[i].pack_forget()
         nb.select(1 if light_mount() else 0)
         self.dev = Device(lambda i: render(self.look(self.keys[i])), self.on_key)
@@ -1905,7 +1931,7 @@ class App:
             self.shapes.append((name, False, (x0 + 1, y0 + (2 if name not in seen else -4), x0 + w * u - 1, y0 + u - 1), fill,
                                 SEL if name in mine else None, round(max(1, 3 * k))))
             if label and name not in seen:
-                t.text((x0 + w * u / 2, y0 + u / 2), label, font=sym if label in '⇧⟵↵' else font, anchor='mm', align='center',
+                t.text((x0 + w * u / 2, y0 + u / 2), label, font=sym if label in '⇧⟵↵◎' else font, anchor='mm', align='center',
                        fill='black' if sum(ImageColor.getrgb(fill)) > 380 else FG)
             seen.add(name)
         self.kb_paint({})
@@ -2148,7 +2174,7 @@ class App:
                 {m['name']: m['id'].to_bytes(2, 'little') for m in self.macros} if a == 10 else {})
 
     def bind_of(self, name):  # -> (function, data or value) of a key as it is now
-        k = self.cfg.get('keymap', {}).get(name)
+        k = self.bind_ids().get(name)
         if k in self.mbind:
             return 10, self.mbind[k].to_bytes(2, 'little')
         b = self.kbind.get(k)
@@ -2159,7 +2185,8 @@ class App:
         for i, (l, o, r, u) in self.disps.items():
             if l <= e.x < r and o <= e.y < u:
                 return self.kb_tile(i)
-        self.bind_select(next((n for n in self.tags_at(e.x, e.y, e.x, e.y) if n in HID), self.bname))
+        self.bind_select(next((n for n in self.tags_at(e.x, e.y, e.x, e.y) if n in HID or LM and n in LM_BIND),
+                              self.bname))
 
     def bind_select(self, name):
         self.bname = name
@@ -2186,7 +2213,7 @@ class App:
 
     def binds_paint(self):
         im, changed = self.under.copy(), {i for i in (*self.kbind, *self.mbind)}
-        d, m = ImageDraw.Draw(im), self.cfg.get('keymap', {})
+        d, m = ImageDraw.Draw(im), self.bind_ids()
         for name, oval, box, *_ in self.shapes:
             if not oval:
                 fill = '#a33f08' if m.get(name) in changed else FIELD
@@ -2196,7 +2223,7 @@ class App:
 
     def bind_apply(self):
         name, a, text = self.bname, self.bfuncs.get(self.bfunc.get()), self.bval.get().strip()
-        k = self.cfg.get('keymap', {}).get(name)
+        k = self.bind_ids().get(name)
         if not name or a is None:
             return
         if k is None:
@@ -2208,6 +2235,8 @@ class App:
             data = bytes([mods, data]) if mods or data else b''
         if a not in ('', 0) and not data:
             return self.bhint.config(text=tr('Please choose or enter a target first.'))
+        if LM and a == 10 and k not in LM_MEDIA:  # IO Center puts macros only on M1-M5
+            return self.bhint.config(text=tr('{key} cannot be assigned.', key=keylabel(name)))
         own = isinstance(a, str) and a != ''
         binds = self.cfg.setdefault('binds', {})
         binds.pop(name, None)
@@ -2218,7 +2247,7 @@ class App:
         self.kbind.pop(k, None), self.mbind.pop(k, None)
         if a == '':
             if had:  # ClearBinding answers InvalidParameter for a key that has none
-                self.dev.jobs.put((lambda ql: ql.call(0x11, 0x03, k.to_bytes(2, 'little')), tr('Key is normal again')))
+                self.dev.jobs.put((lambda ql: unbind(ql, k), tr('Key is normal again')))
         else:
             act, data = (0, b'') if own or a == 0 else (a, data)
             if act == 10:
@@ -2320,7 +2349,11 @@ class App:
         def job(ql):
             ms, binds, rest = ql.macros(), {}, {}
             if LM:
-                binds = lm_binds(ql.call(0x11, 0x01, bytes(2)))
+                for k, b in parse_binds(ql.call(0x11, 0x01, bytes(2))).items():
+                    if b[0] == 10:
+                        binds[k] = int.from_bytes(b[1:3], 'little')
+                    elif b != bytes([2, LM_MEDIA.get(k, 0)]):  # an M key with its own media action is not changed
+                        rest[k] = b
             for k in [] if LM else KEY_LEDS:  # binding ids = key ids; keys without an own binding answer InvalidParameter
                 try:
                     b = ql.call(0x11, 0x06, k.to_bytes(2, 'little'))
@@ -2459,11 +2492,14 @@ class App:
         def got(k, down):
             if down and self.dev.record is got:
                 self.dev.record = None
-                self.ui.put(lambda: self.bind_macro_key(k))
+                self.ui.put(lambda: self.bind_macro_key(swap_iso(k)))
         self.dev.record = got
 
-    def bind_names(self):  # binding id -> key name; the Light Mount's ids are its own (M1-M5 = 2-6)
-        return {k: f'Key_M{k - 1}' for k in LM_MEDIA} if LM else {i: n for n, i in self.cfg.get('keymap', {}).items()}
+    def bind_ids(self):  # key name -> binding id
+        return LM_BIND if LM else {n: swap_iso(i) for n, i in self.cfg.get('keymap', {}).items()}
+
+    def bind_names(self):
+        return {i: n for n, i in self.bind_ids().items()}
 
     def bind_macro_key(self, k):
         self.bind_btn.set(tr('Assign key …')) if LM else self.bind_btn.config(text=tr('Assign key …'))
@@ -2488,8 +2524,8 @@ class App:
             del self.mbind[k]
 
         def job(ql):
-            for k in keys:  # ClearBinding: the key is a normal key again; Light Mount: M key back to its media action
-                ql.set_binding(k, 2, bytes([LM_MEDIA[k]])) if LM else ql.call(0x11, 0x03, k.to_bytes(2, 'little'))
+            for k in keys:
+                unbind(ql, k)
         self.bind_select(self.bname)
         self.dev.jobs.put((job, tr('Keys unbound')))
         self.fill_steps()
@@ -2674,6 +2710,8 @@ class App:
         self.tray = pystray.Icon('darkmount', Image.open(ICON), 'OnyxIO', pystray.Menu(
             pystray.MenuItem(tr('Open'), show, default=True),
             pystray.MenuItem(tr('Quit'), lambda: self.ui.put(self.root.destroy))))
+        if WIN:  # pystray answers every message it doesn't know with 0, for WM_QUERYENDSESSION that means "don't shut down"
+            self.tray._message_handlers[0x11] = lambda w, l: 1
         self.tray.run_detached()
 
     def show(self):
@@ -3328,6 +3366,10 @@ if __name__ == '__main__':
         assert assign('Key_Numpad4', '') == (0x11, 3, b'H\0') and not app.cfg['binds'] and 72 not in app.kbind
         assert assign('Key_Numpad4', '') is None  # already normal: nothing to clear
         assert assign('Key_B', 2, tr('Mute')) is None  # no LED map for it
+        app.cfg['keymap'].update(Key_Enter=28, Key_NonUsTilde=41)  # LED ids; the firmware's key ids are the other way round
+        assert assign('Key_Enter', 0) == (41, 0, '') and assign('Key_NonUsTilde', 0) == (28, 0, '')
+        assert assign('Key_Enter', '') == (0x11, 3, b')\0') and assign('Key_NonUsTilde', '') == (0x11, 3, b'\x1c\0')
+        del app.cfg['keymap']['Key_Enter'], app.cfg['keymap']['Key_NonUsTilde']
         app.bind_click(ev(*pt('Key_A')))
         assert app.bname == 'Key_A' and app.bfuncs[app.bfunc.get()] == 10
         while not app.dev.jobs.empty():
@@ -3421,8 +3463,16 @@ if __name__ == '__main__':
         assert KEYPOS['Key_NumLock'] == (19, 1.75) and KEYPOS['Key_M1'] == (-.75, 1.75)
         # captured Light Mount InputEvent HID usages: Esc, A, Space, Right, Numpad5 -> their LEDs
         assert [LM_KEYMAP[HIDNAME[h]] for h in (0x29, 0x04, 0x2c, 0x4f, 0x5d)] == [46, 108, 148, 155, 122]
-        assert lm_binds(bytes.fromhex('05000200020703000205040002060500020806000204')) == {}  # IO Center's capture
-        assert lm_binds(bytes.fromhex('050002000a010003000205040002060500020806000a0300')) == {2: 1, 6: 3}
+        # captured ActionFired: Esc, M1, Enter, A, Space, Right, Numpad5
+        assert [LM_BIND['Key_' + n] for n in 'Escape M1 Enter A Space RightArrow Numpad5 NonUsBackslash'.split()] == [
+            1, 2, 10, 14, 42, 92, 101, 114] and set(LM_KEYMAP) - set(LM_BIND) == {'Key_Fn'}
+        assert parse_binds(bytes.fromhex('080002000207030002050400020605000208060002040900000380020604800205')) == {
+            2: b'\2\7', 3: b'\2\5', 4: b'\2\6', 5: b'\2\x08', 6: b'\2\4', 9: b'\0', 0x8003: b'\2\6', 0x8004: b'\2\5'}
+        assert parse_binds(bytes.fromhex('030002000a010003000a02000900057a')) == {2: b'\n\1\0', 3: b'\n\2\0'}  # 05: unknown
+        sent = []
+        fake = types.SimpleNamespace(call=lambda *a: sent.append(a), set_binding=lambda *a: sent.append(a))
+        unbind(fake, 2), unbind(fake, 14)
+        assert sent == [(2, 2, b'\7'), (0x11, 3, b'\x0e\0')] and swap_iso(28) == 28  # both like IO Center
         found = [('a', 2), ('b', 1), ('c', 1)]
         with __import__('unittest.mock').mock.patch.object(dm, 'find_all', lambda: iter(found)):
             assert dm.find_path() == ('b', 1)

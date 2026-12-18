@@ -113,7 +113,14 @@ Mitschnitt vom 13.12.2026 (IO Center 1.4.1, Firmware 1.32.0), stimmt mit der Fir
   - 01, 02, 03, 07, 09 und 00 am 14.12.2026 an einer normalen Taste gesetzt und gleich zurückgelesen.
   - Bei jeder belegten Taste kommt `ActionFired`, auch bei 00 (Disable). So führt OnyxIO eigene Aktionen aus.
 - `ClearBinding [keyId u16]` entfernt eine eigene Belegung, die Taste ist wieder normal (bestätigt an A = 30; danach liefert GetBinding InvalidParameter).
-- Binding-IDs normaler Tasten = InputEvent-/LED-IDs. GetBinding auf Tasten **ohne** eigene Belegung → InvalidParameter (harmlos).
+- **Tasten-IDs** (Belegung, ActionFired, InputEvent) = LED-IDs, außer bei ISO-Tastaturen Enter und #: Enter hat Taste 41 und LED 28, # hat
+  Taste 28 und LED 41. Die Firmware tauscht nur für die LEDs (`FUN_0800d6cc`); gleich in IO Centers `dark_mount_keys_mapping.json`.
+- Tasten-ID `| 0x8000` = mit gedrückter Fn-Taste (Mitschnitt Light Mount: IO Center setzt und löscht solche Belegungen).
+- 08 Profile `[01][UUID 16 Byte]` = bestimmtes Profil wählen (Mitschnitt Light Mount); führt der PC aus.
+- **Light Mount:** eigene Tasten-IDs (`LM_BIND` in deck.py, aus `light_mount_keys_mapping.json`), LED-IDs sind andere. Im Mitschnitt vom
+  17.12.2026 (Firmware 2.3.0) gesehen: `SetBinding 0e 00 00` (A ohne Funktion), `ClearBinding 0e 00`, M1-M5 mit Media und Makro,
+  Game-Mode-Sperren über `SetConfig` wie bei der Dark Mount. Aktionen 01, 03, 07, 09 dort noch nicht gesehen.
+- GetBinding auf Tasten **ohne** eigene Belegung → InvalidParameter (harmlos).
 - Displaytasten ab Werk (Sicherung in `bindings-backup.txt`):
   - `6d00 06 1a "https://www.bequiet.com/en"`: OpenUrl, Pascal-String.
   - `6e..74 00 07 YY` mit YY = 14, 01, 15, 08, 03, 04, 13: WindowsShortcut, Unternummer noch nicht zugeordnet.
