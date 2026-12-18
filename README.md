@@ -17,7 +17,8 @@
 work like a Stream Deck, plus lighting and macros. One Python program, no installer, no account, no telemetry.
 
 **Light Mount (experimental):** lighting (effects, layers, reactive keys) and macros on M1–M5 work, tested remotely
-by one user so far. No display keys or Media Dock on that board. Reports welcome as GitHub issues.
+by one user so far; key assignment is new and untested. No display keys or Media Dock on that board. Reports welcome as
+GitHub issues, captures with the [capture kit](tools/lightmount-capture).
 
 **[Deutsch weiter unten](#deutsch)**
 
@@ -155,8 +156,8 @@ funktionieren wie ein Stream Deck, dazu Beleuchtung und Makros. Ein Python-Progr
 keine Telemetrie.
 
 **Light Mount (experimentell):** Beleuchtung (Effekte, Ebenen, reaktive Tasten) und Makros auf M1–M5 laufen, bisher
-von einem Nutzer aus der Ferne getestet. Displaytasten und Media Dock gibt es dort nicht. Rückmeldungen gern als
-GitHub-Issue.
+von einem Nutzer aus der Ferne getestet; die Tastenbelegung ist neu und ungetestet. Displaytasten und Media Dock gibt es
+dort nicht. Rückmeldungen gern als GitHub-Issue, Mitschnitte mit dem [Mitschnitt-Kit](tools/lightmount-capture).
 
 > Inoffizielles Community-Projekt, nicht verbunden mit be quiet! oder Elgato. Es spricht mit der Tastatur nur über
 > dasselbe Konfigurationsprotokoll wie IO Center. Es flasht nie Firmware und rührt den Bootloader nicht an.

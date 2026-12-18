@@ -1,0 +1,51 @@
+name: Something doesn't work / Etwas geht nicht
+description: English or German, both are fine. / Deutsch oder Englisch, beides ist ok.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: OnyxIO version
+      description: Shown next to the name at the top left. / Steht oben links neben dem Namen.
+      placeholder: 1.10.0
+    validations:
+      required: true
+  - type: dropdown
+    id: keyboard
+    attributes:
+      label: Keyboard / Tastatur
+      options:
+        - Dark Mount
+        - Light Mount
+        - Other / Andere
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows 11
+        - Windows 10
+        - Linux
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Keyboard firmware / Firmware der Tastatur
+      description: If you know it, IO Center shows it. / Falls bekannt, IO Center zeigt sie an.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect? / Was passiert, und was hast du erwartet?
+      description: Steps to get there help a lot. / Am besten mit den Schritten dorthin.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: deck.log
+      description: >-
+        Drag the file in here, it is next to the program. Have a quick look first: paths can contain your user name, and
+        plugins write into it too. / Datei hier hineinziehen, sie liegt neben dem Programm. Schau vorher kurz hinein:
+        Pfade können deinen Benutzernamen enthalten, und auch Plugins schreiben hinein.
