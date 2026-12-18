@@ -17,7 +17,7 @@ import darkmount as dm
 import lang, sdhost
 from lang import LANGS, tr
 
-VERSION = '1.9.0'  # raise together with the release tag, the update hint compares against it
+VERSION = '1.9.1'  # raise together with the release tag, the update hint compares against it
 REPO = 'Moepchi/OnyxIO'
 WIN = sys.platform == 'win32'  # everything else is treated as Linux
 FONT = 'arialbd.ttf' if WIN else 'DejaVuSans-Bold.ttf'  # Pillow finds both by name in the system font folders
@@ -529,8 +529,11 @@ def parse_hotkey(s):
 
 if WIN:
     def press(vks):
-        ext = [1 if v in EXTENDED else 0 for v in vks]
-        send([(v, 0, e) for v, e in zip(vks, ext)] + [(v, 0, e | 2) for v, e in reversed(list(zip(vks, ext)))])
+        # games read scan codes, not VKs, and miss a modifier that comes in the same instant as the key (issue #2)
+        ev = [(v, ctypes.windll.user32.MapVirtualKeyW(v, 0), 1 if v in EXTENDED else 0) for v in vks]
+        for e in [*ev, *((v, s, f | 2) for v, s, f in reversed(ev))]:
+            send([e])
+            time.sleep(.02)
 
     def type_text(text):
         raw = text.encode('utf-16-le')
