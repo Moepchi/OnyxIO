@@ -292,7 +292,7 @@ except (OSError, ValueError):
 
 
 @functools.cache
-def light_mount():  # ponytail: looked up once at start; a Light Mount plugged in later needs an OnyxIO restart
+def light_mount():  # looked up once at start; when another model turns up later, OnyxIO restarts itself (on_model)
     try:
         return dm.find_path()[1] == 0x0002
     except OSError:
@@ -792,6 +792,7 @@ class Device(threading.Thread):
         self.dock_keys, self.dock_flash = {}, None  # {key index: label} to mirror on the dock; (label, image, time)
         self.dock_got = None  # fn(image): wants the idle image that is on the dock, read piece by piece (dock_sync)
         self.light = False  # a Light Mount is connected
+        self.on_model = lambda: None  # the keyboard found is not the model the interface was built for
         self.game, self.locks, self.on_game = False, None, lambda: None  # Game Mode on, what it blocks (None = unknown)
 
     def run(self):
@@ -800,6 +801,9 @@ class Device(threading.Thread):
             ql = None
             try:
                 ql = dm.QLink()
+                if ql.light != LM:  # before the session: the restarted OnyxIO would find it still taken
+                    ql.close()
+                    return self.on_model()
                 if not ql.open_session():
                     raise dm.QLinkError(tr('busy – is IO Center running?'))
                 self.light, misses = ql.light, 0
@@ -1396,7 +1400,7 @@ class App:
     def __init__(self, root, connect=True):
         dark(root)
         self.root, self.cfg, self.sel, self.photos, self.ui = root, load(), 0, [None] * 8, queue.Queue()
-        self.restart = False  # language switch: start again once closed
+        self.restart = self.hidden = False  # start again once closed (language, keyboard); hidden: without showing the window
         self.dragged = self.ghost = self.pi_proc = self.pi_ctx = None
         self.pi_typing = False  # the embedded settings page has the keyboard focus
         self.host = sdhost.Host(self.cfg, self.ui.put)  # plugins report back through the UI queue
@@ -1584,6 +1588,7 @@ class App:
         self.dev.on_bound = self.bound_key
         self.dev.dock_got = lambda im: self.ui.put(lambda: self.show_on_dock(im))
         self.dev.on_game = lambda: self.ui.put(self.game_changed)
+        self.dev.on_model = lambda: self.ui.put(lambda: self.root.after(0, self.switch_model))  # not inside poll: it closes the window
         self.dev.on_dock = lambda step: step and self.cfg['dock']['pages'] and self.ui.put(
             lambda: self.goto(self.cfg['page'] + step))
         # plugin extras (sdhost: onyxio.*); with layers the frame reads host.light live, nothing to rebuild
@@ -2709,7 +2714,7 @@ class App:
         show = lambda: self.ui.put(self.show)
         self.tray = pystray.Icon('darkmount', Image.open(ICON), 'OnyxIO', pystray.Menu(
             pystray.MenuItem(tr('Open'), show, default=True),
-            pystray.MenuItem(tr('Quit'), lambda: self.ui.put(self.root.destroy))))
+            pystray.MenuItem(tr('Quit'), lambda: self.ui.put(lambda: self.root.after(0, self.root.destroy)))))
         if WIN:  # pystray answers every message it doesn't know with 0, for WM_QUERYENDSESSION that means "don't shut down"
             self.tray._message_handlers[0x11] = lambda w, l: 1
         self.tray.run_detached()
@@ -2746,6 +2751,17 @@ class App:
             save(self.cfg)
             self.restart = True
             self.root.destroy()
+
+    def switch_model(self):  # the other keyboard was plugged in: the board is fixed at start, so save, close, come back
+        k = self.current()
+        try:
+            check(k['action'], k['value'])
+            self.apply()
+        except ValueError:  # half-typed key: nobody may be there to answer apply's message box
+            pass
+        self.hidden = self.root.state() in ('withdrawn', 'iconic')
+        self.restart = True
+        self.root.destroy()
 
     def set_layout(self, code):  # the board table is fixed at start, like the language: save, close, come back
         if code != self.cfg.get('layout') and self.apply():
@@ -3479,6 +3495,12 @@ if __name__ == '__main__':
             dm.PREFER = 2
             assert dm.find_path() == ('a', 2)
             dm.PREFER = None
+        seen, dev = [], Device(None, None)
+        dev.on_model = lambda: seen.append('switch')
+        with __import__('unittest.mock').mock.patch.object(dm, 'QLink', lambda: types.SimpleNamespace(
+                light=not LM, close=lambda: seen.append('close'))):
+            dev.run()  # the other model: lets go of the keyboard without opening a session, and ends
+        assert seen == ['close', 'switch']
         print('ok')
     else:
         logging.basicConfig(level=logging.INFO, format='%(asctime)s %(name)s %(message)s', handlers=[
@@ -3494,5 +3516,6 @@ if __name__ == '__main__':
         app.host.stop()
         if app.restart:
             # the .exe child must unpack its own copy: by default it reuses ours, which is deleted as we exit (icon.ico gone)
-            subprocess.Popen([sys.executable, *([] if lang.FROZEN else [os.path.abspath(__file__)]), *[a for a in sys.argv[1:] if a != '--min']],
+            subprocess.Popen([sys.executable, *([] if lang.FROZEN else [os.path.abspath(__file__)]), *[a for a in sys.argv[1:] if a != '--min'],
+                              *(['--min'] if app.hidden else [])],
                              env={**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'})
