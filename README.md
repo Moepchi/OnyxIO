@@ -17,7 +17,7 @@
 work like a Stream Deck, plus lighting and macros. One Python program, no installer, no account, no telemetry.
 
 **Light Mount (experimental):** lighting (effects, layers, reactive keys) and macros on M1–M5 work, as does
-key assignment, tested by two users so far; turning the dial and the Fn layer are new and untested. No display keys or Media Dock on that board. Reports welcome as
+key assignment including the dial and the Fn layer, tested by two users so far. No display keys or Media Dock on that board. Reports welcome as
 GitHub issues, captures with the [capture kit](tools/lightmount-capture).
 
 **[Deutsch weiter unten](#deutsch)**
@@ -65,7 +65,7 @@ GitHub issues, captures with the [capture kit](tools/lightmount-capture).
   or switch on a **free formula** (`sin(t) + d/5`, …) for full control. See the
   [Free formula wiki](https://github.com/Moepchi/OnyxIO/wiki/Free-formula).
 - Live preview of the whole keyboard incl. the edge LEDs and the display key images (can be turned off).
-- Import an IO Center profile (`.ioprofile`).
+- Import the lighting of an IO Center profile (`.ioprofile`), from a Dark Mount or a Light Mount.
 - LED mapping wizard for keys that have no LED assigned yet.
 
 ### Macros
@@ -157,7 +157,7 @@ funktionieren wie ein Stream Deck, dazu Beleuchtung und Makros. Ein Python-Progr
 keine Telemetrie.
 
 **Light Mount (experimentell):** Beleuchtung (Effekte, Ebenen, reaktive Tasten) und Makros auf M1–M5 laufen, ebenso die
-Tastenbelegung, bisher von zwei Nutzern getestet; Drehen am Regler und die Fn-Ebene sind neu und ungetestet. Displaytasten und Media Dock gibt es
+Tastenbelegung samt Regler und Fn-Ebene, bisher von zwei Nutzern getestet. Displaytasten und Media Dock gibt es
 dort nicht. Rückmeldungen gern als GitHub-Issue, Mitschnitte mit dem [Mitschnitt-Kit](tools/lightmount-capture).
 
 > Inoffizielles Community-Projekt, nicht verbunden mit be quiet! oder Elgato. Es spricht mit der Tastatur nur über
@@ -195,7 +195,7 @@ dort nicht. Rückmeldungen gern als GitHub-Issue, Mitschnitte mit dem [Mitschnit
   oder per **freier Formel** (`sin(t) + d/5`, …) komplett selbst gebaut. Siehe das
   [Wiki zur freien Formel](https://github.com/Moepchi/OnyxIO/wiki/Free-formula).
 - Live-Vorschau der ganzen Tastatur inkl. Rand-LEDs und Displaytasten-Bildern (abschaltbar).
-- IO-Center-Profil (`.ioprofile`) importieren.
+- Beleuchtung aus einem IO-Center-Profil (`.ioprofile`) importieren, von Dark Mount oder Light Mount.
 - Assistent zum Zuordnen der LEDs.
 
 ### Makros

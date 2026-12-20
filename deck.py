@@ -17,7 +17,7 @@ import darkmount as dm
 import lang, sdhost
 from lang import LANGS, tr
 
-VERSION = '1.10.0'  # raise together with the release tag, the update hint compares against it
+VERSION = '1.11.0'  # raise together with the release tag, the update hint compares against it
 REPO = 'Moepchi/OnyxIO'
 WIN = sys.platform == 'win32'  # everything else is treated as Linux
 FONT = 'arialbd.ttf' if WIN else 'DejaVuSans-Bold.ttf'  # Pillow finds both by name in the system font folders
@@ -265,6 +265,9 @@ LM_BIND = {'Key_' + n: i for i, n in enumerate((
     'Numpad6 Numpad3 NumpadPeriodAndDelete NumpadMinus NumpadPlus DialRotateRight DialRotateLeft Dial NonUsTilde NonUsBackslash').split(), 1) if n != '_'}
 
 DIAL = {'Key_Dial': tr('Press'), 'Key_DialRotateLeft': tr('Turn left'), 'Key_DialRotateRight': tr('Turn right')}
+# Turning fires once per notch: only what makes sense that often, function -> its values (None = all)
+TURN = {'': None, 0: None, 1: None, 9: None, 2: ('Volume up', 'Volume down', 'Next track', 'Previous track'),
+        3: ('Wheel up', 'Wheel down', 'Wheel left', 'Wheel right')}
 # A key with Fn held is named 'Fn+Key_A' here and has the binding id | 0x8000. The Dark Mount's factory Fn layer, from
 # its firmware and GetBindings: lighting on the arrows, media on the six keys above them
 DM_FN = {0x8042: b'\t\5', 0x8041: b'\t\4', 0x803e: b'\t\3', 0x8045: b'\t\2', 0x8043: b'\2\1', 0x8044: b'\2\2',
@@ -517,13 +520,16 @@ def light_plan(layers, base, keymap):
 
 
 def read_profile(path):
-    """IO Center export (.ioprofile: zip with one JSON file 'data') -> (general effect, layers) of the Dark Mount.
+    """IO Center export (.ioprofile: zip with one JSON file 'data') -> (general effect, layers) of the
+    connected model, or of the other one if the profile has only that: the effects are the same, unknown keys drop out.
     Layers only when the profile is in mode Custom, as IO Center shows it. Effects only IO Center has (pictures,
     videos, screen, sensors) become Statisch."""
     with zipfile.ZipFile(path) as z:
         props = json.loads(z.read('data'))['data']['properties']
     light = next(p for p in props if p['polymorphic_name'] == 'LightingsProperty')['ptr_wrapper']['data']
-    kb = next(s for s in light['subs'] if s['key'] == 'Dark Mount')['value']['ptr_wrapper']['data']
+    subs = {s['key']: s['value'] for s in light['subs']}
+    mine, other = (dm.MODELS[2], dm.MODELS[1]) if LM else (dm.MODELS[1], dm.MODELS[2])
+    kb = subs[mine if mine in subs else other]['ptr_wrapper']['data']
 
     def effect(v):  # {'index': variant index, 'data': params}, colors as '#AARRGGBB'
         a, m = v['data'], v['data'].get('colorMode')
@@ -2243,7 +2249,10 @@ class App:
     def bind_widgets(self):
         a, b = self.bfuncs.get(self.bfunc.get()), stock(self.bind_ids().get(self.bname))
         own = isinstance(a, str) and a != ''  # run by OnyxIO
-        self.bval.config(values=list(self.bind_choices(a)), state='normal' if own else 'disabled' if a in ('', 0, None) else 'readonly')
+        turn = self.bname and 'DialRotate' in self.bname
+        self.bfunc.config(values=[t for t, f in self.bfuncs.items() if not turn or f in TURN])
+        only = [tr(n) for n in TURN.get(a) or ()] if turn else ()
+        self.bval.config(values=only or list(self.bind_choices(a)), state='normal' if own else 'disabled' if a in ('', 0, None) else 'readonly')
         self.bmods.grid() if a == 1 else self.bmods.grid_remove()
         self.bhint.config(text=ACTIONS[a][1] + ' – ' + tr('only works while OnyxIO runs') if own else
                           tr('Stored on the keyboard, works without OnyxIO too.') if a != '' and a is not None else
@@ -3541,6 +3550,17 @@ if __name__ == '__main__':
             dm.PREFER = 2
             assert dm.find_path() == ('a', 2)
             dm.PREFER = None
+        fx = lambda s: {'ptr_wrapper': {'data': {'mode': 'General', 'generalModeData': {'data': [{'impl': {
+            'index': 1, 'data': {'colorMode': 'SingleColor', 'singleColor': '#ff0000ff', 'speed': s}}}]}}}}
+        for names, speed in ((['Dark Mount', 'Light Mount'], 1), (['Dark Mount'], 0)):  # own model first, else the other
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, 'w') as z:
+                z.writestr('data', json.dumps({'data': {'properties': [{'polymorphic_name': 'LightingsProperty', 'ptr_wrapper': {
+                    'data': {'subs': [{'key': n, 'value': fx(i)} for i, n in enumerate(names)]}}}]}}))
+            light, layers = read_profile(buf)
+            assert (light['speed'], light['effect'], light['colors'], layers) == (speed, 1, ['#0000ff'], [])
+        assert set(TURN) < {'', 0, 1, 2, 3, 7, 9, 10} and all(
+            set(v) <= set(dm.BINDS[a].values()) for a, v in TURN.items() if v)
         seen, dev = [], Device(None, None)
         dev.on_model = lambda: seen.append('switch')
         with __import__('unittest.mock').mock.patch.object(dm, 'QLink', lambda: types.SimpleNamespace(
