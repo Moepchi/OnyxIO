@@ -254,8 +254,7 @@ LM_KEYS = ('Dial Escape F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 PrintScreen Scrol
 LM_KEYMAP = {'Key_' + n: 45 + i for i, n in enumerate(LM_KEYS) if n != '_'}
 # Light Mount M1-M5: binding ids 2-6 and their factory media action (GetBindings: PlayPause, Next, Prev, Stop, MicMute)
 LM_MEDIA = dict(zip(range(2, 7), (7, 5, 6, 8, 4)))
-# Light Mount binding ids 1-114 in this order, from IO Center's manifest; 8 of them seen in captures. Not assignable
-# here (_): Fn and turning the dial
+# Light Mount binding ids 1-114 in this order, from IO Center's manifest; 8 of them seen in captures. Not assignable: Fn (_)
 LM_BIND = {'Key_' + n: i for i, n in enumerate((
     'Escape M1 M2 M3 M4 M5 GraveAccentAndTilde Tab CapsLock Enter LeftCtrl 1 Q A Z LeftGui 2 W S X LeftAlt F1 3 E D C '
     'LeftShift F2 4 R F V F3 5 T G B F4 6 Y H Space N 7 U J M Backslash F5 8 I K CommaAndLessThan F6 9 O L '
@@ -263,7 +262,14 @@ LM_BIND = {'Key_' + n: i for i, n in enumerate((
     'ApostropheAndDoubleQuote RightAlt F9 EqualsAndPlus BracketRight NumpadEnter RightGui F10 _ F11 Backspace RightShift '
     'RightCtrl F12 Insert Delete LeftArrow PrintScreen Home End UpArrow DownArrow ScrollLock PageDown PageUp RightArrow '
     'PauseBreak NumLock Numpad7 Numpad4 Numpad1 Numpad0 NumpadSlash Numpad8 Numpad5 Numpad2 NumpadAsterisk Numpad9 '
-    'Numpad6 Numpad3 NumpadPeriodAndDelete NumpadMinus NumpadPlus _ _ Dial NonUsTilde NonUsBackslash').split(), 1) if n != '_'}
+    'Numpad6 Numpad3 NumpadPeriodAndDelete NumpadMinus NumpadPlus DialRotateRight DialRotateLeft Dial NonUsTilde NonUsBackslash').split(), 1) if n != '_'}
+
+DIAL = {'Key_Dial': tr('Press'), 'Key_DialRotateLeft': tr('Turn left'), 'Key_DialRotateRight': tr('Turn right')}
+# A key with Fn held is named 'Fn+Key_A' here and has the binding id | 0x8000. The Dark Mount's factory Fn layer, from
+# its firmware and GetBindings: lighting on the arrows, media on the six keys above them
+DM_FN = {0x8042: b'\t\5', 0x8041: b'\t\4', 0x803e: b'\t\3', 0x8045: b'\t\2', 0x8043: b'\2\1', 0x8044: b'\2\2',
+         0x803f: b'\2\3', 0x8040: b'\2\5', 0x803c: b'\2\7', 0x803d: b'\2\6'}
+FN_BLOCKED = 'Fn+Key_R', 'Fn+Key_PauseBreak'  # IO Center's manifests keep these two for the keyboard itself
 
 
 def swap_iso(i):
@@ -330,11 +336,20 @@ def parse_binds(b):  # GetBindings: [count u16] + [key id u16][action][data], al
     return out
 
 
-def unbind(ql, k):  # the key is a normal key again; the Light Mount's M keys get their media action back
-    ql.set_binding(k, 2, bytes([LM_MEDIA[k]])) if LM and k in LM_MEDIA else ql.call(0x11, 0x03, k.to_bytes(2, 'little'))
+def stock(k):  # factory binding of a key (action + data), None = a normal key
+    return DM_FN.get(k) if not LM else bytes([2, LM_MEDIA[k]]) if k in LM_MEDIA else None
+
+
+def unbind(ql, k):  # the key is a normal key again; one with a factory binding gets that back
+    b = stock(k)
+    ql.set_binding(k, b[0], b[1:]) if b else ql.call(0x11, 0x03, k.to_bytes(2, 'little'))
 
 
 def keylabel(name):
+    if name.startswith('Fn+'):
+        return 'Fn + ' + keylabel(name[3:])
+    if name.startswith('Key_DialRotate'):
+        return f'◎ {DIAL[name]}'
     label = next((k[1] for k in KEYS if k[0] == name and k[1]), '')
     return name[4:] if label in ('', name[4:]) else f'{label} ({name[4:]})'
 
@@ -2146,13 +2161,23 @@ class App:
         bp = tk.Label(t, image=self.bp_photo, bd=0)
         bp.grid(row=0, column=0, sticky='w')
         bp.bind('<Button-1>', self.bind_click)
-        ttk.Label(t, foreground='gray', text=tr('Click a key to give it another job. Orange = already changed.')).grid(
-            row=1, column=0, sticky='w', pady=(8, 12))
+        f = ttk.Frame(t)
+        f.grid(row=1, column=0, sticky='w', pady=(8, 12))
+        ttk.Label(f, foreground='gray', text=tr('Click a key to give it another job. Orange = already changed.')).pack(side='left')
+        self.bfn = tk.BooleanVar()  # the picture shows the layer with Fn held
+        ttk.Checkbutton(f, text=tr('With Fn held'), variable=self.bfn, command=lambda: self.bind_select(
+            self.bname and self.bind_layer(self.bname.removeprefix('Fn+')))).pack(side='left', padx=(24, 0))
         ed = ttk.Frame(t)
         ed.grid(row=2, column=0, sticky='w')
         ed.columnconfigure(0, minsize=LABEL)
-        self.bhead = ttk.Label(ed, font=('Segoe UI', 11, 'bold'))
-        self.bhead.grid(row=0, column=0, columnspan=2, sticky='w', pady=(0, 8))
+        f = ttk.Frame(ed)
+        f.grid(row=0, column=0, columnspan=2, sticky='w', pady=(0, 8))
+        self.bhead = ttk.Label(f, font=('Segoe UI', 11, 'bold'))
+        self.bhead.pack(side='left')
+        self.bdial, self.bturn = ttk.Frame(f), tk.StringVar()  # Light Mount: the dial is three "keys"
+        for n, text in DIAL.items():
+            ttk.Radiobutton(self.bdial, text=text, value=n, variable=self.bturn, command=lambda: self.bind_select(
+                self.bind_layer(self.bturn.get()))).pack(side='left', padx=(16, 0))
         self.bfuncs = {tr('Normal key'): '', tr('Does nothing'): 0, tr('Other key / shortcut'): 1, tr('Media'): 2,
                        tr('Mouse'): 3, 'Windows': 7, tr('Keyboard lighting'): 9, tr('Macro'): 10,
                        **{ACTIONS[a][0]: a for a in ('open', 'url', 'text', 'cmd')}}
@@ -2178,6 +2203,9 @@ class App:
         return (self.btargets if a == 1 else {tr(n): d for d, n in dm.BINDS[a].items()} if a in dm.BINDS else
                 {m['name']: m['id'].to_bytes(2, 'little') for m in self.macros} if a == 10 else {})
 
+    def bind_layer(self, name):  # key name on the layer the picture shows
+        return 'Fn+' * self.bfn.get() + name
+
     def bind_of(self, name):  # -> (function, data or value) of a key as it is now
         k = self.bind_ids().get(name)
         if k in self.mbind:
@@ -2190,11 +2218,15 @@ class App:
         for i, (l, o, r, u) in self.disps.items():
             if l <= e.x < r and o <= e.y < u:
                 return self.kb_tile(i)
-        self.bind_select(next((n for n in self.tags_at(e.x, e.y, e.x, e.y) if n in HID or LM and n in LM_BIND),
+        self.bind_select(next((self.bind_layer(n) for n in self.tags_at(e.x, e.y, e.x, e.y) if n in HID or LM and n in LM_BIND),
                               self.bname))
 
     def bind_select(self, name):
         self.bname = name
+        if name:
+            self.bfn.set(name.startswith('Fn+'))
+            self.bturn.set(name.removeprefix('Fn+'))
+        self.bdial.pack(side='left') if name and self.bturn.get() in DIAL else self.bdial.pack_forget()
         a, d = self.bind_of(name) if name else ('', b'')
         self.bhead.config(text=keylabel(name) if name else tr('No key selected'))
         self.bfunc.set(next((t for t, f in self.bfuncs.items() if f == a and type(f) is type(a)), ''))
@@ -2209,20 +2241,22 @@ class App:
         self.binds_paint()
 
     def bind_widgets(self):
-        a = self.bfuncs.get(self.bfunc.get())
+        a, b = self.bfuncs.get(self.bfunc.get()), stock(self.bind_ids().get(self.bname))
         own = isinstance(a, str) and a != ''  # run by OnyxIO
         self.bval.config(values=list(self.bind_choices(a)), state='normal' if own else 'disabled' if a in ('', 0, None) else 'readonly')
         self.bmods.grid() if a == 1 else self.bmods.grid_remove()
         self.bhint.config(text=ACTIONS[a][1] + ' – ' + tr('only works while OnyxIO runs') if own else
-                          tr('Stored on the keyboard, works without OnyxIO too.') if a != '' and a is not None else '')
+                          tr('Stored on the keyboard, works without OnyxIO too.') if a != '' and a is not None else
+                          tr('From the factory: {what}', what=tr(dm.BINDS[b[0]][b[1:]])) if b else '')
 
     def binds_paint(self):
         im, changed = self.under.copy(), {i for i in (*self.kbind, *self.mbind)}
         d, m = ImageDraw.Draw(im), self.bind_ids()
         for name, oval, box, *_ in self.shapes:
             if not oval:
-                fill = '#a33f08' if m.get(name) in changed else FIELD
-                d.rectangle(box, fill=fill, outline=SEL if name == self.bname else fill, width=3)
+                names = [self.bind_layer(n) for n in (DIAL if name == 'Key_Dial' else [name])]
+                fill = '#a33f08' if any(m.get(n) in changed for n in names) else FIELD
+                d.rectangle(box, fill=fill, outline=SEL if self.bname in names else fill, width=3)
         im.paste(FG, (0, 0), self.labels.getchannel('A'))
         self.bp_photo.paste(im)
 
@@ -2240,7 +2274,7 @@ class App:
             data = bytes([mods, data]) if mods or data else b''
         if a not in ('', 0) and not data:
             return self.bhint.config(text=tr('Please choose or enter a target first.'))
-        if LM and a == 10 and k not in LM_MEDIA:  # IO Center puts macros only on M1-M5
+        if name in FN_BLOCKED or LM and a == 10 and k & 0x7fff not in LM_MEDIA:  # IO Center puts macros only on M1-M5
             return self.bhint.config(text=tr('{key} cannot be assigned.', key=keylabel(name)))
         own = isinstance(a, str) and a != ''
         binds = self.cfg.setdefault('binds', {})
@@ -2251,7 +2285,7 @@ class App:
         had = k in self.kbind or k in self.mbind
         self.kbind.pop(k, None), self.mbind.pop(k, None)
         if a == '':
-            if had:  # ClearBinding answers InvalidParameter for a key that has none
+            if had or stock(k):  # ClearBinding answers InvalidParameter for a key that has none
                 self.dev.jobs.put((lambda ql: unbind(ql, k), tr('Key is normal again')))
         else:
             act, data = (0, b'') if own or a == 0 else (a, data)
@@ -2357,16 +2391,16 @@ class App:
                 for k, b in parse_binds(ql.call(0x11, 0x01, bytes(2))).items():
                     if b[0] == 10:
                         binds[k] = int.from_bytes(b[1:3], 'little')
-                    elif b != bytes([2, LM_MEDIA.get(k, 0)]):  # an M key with its own media action is not changed
+                    elif b != stock(k):  # an M key with its own media action is not changed
                         rest[k] = b
-            for k in [] if LM else KEY_LEDS:  # binding ids = key ids; keys without an own binding answer InvalidParameter
+            for k in [] if LM else [i | fn for fn in (0, 0x8000) for i in KEY_LEDS]:  # binding ids = key ids; keys without an own binding answer InvalidParameter
                 try:
                     b = ql.call(0x11, 0x06, k.to_bytes(2, 'little'))
                 except dm.QLinkError:
                     continue
                 if b[2:3] == b'\x0a':
                     binds[k] = int.from_bytes(b[3:5], 'little')
-                else:
+                elif b[2:] != stock(k):
                     rest[k] = b[2:]
             self.ui.put(lambda: self.macros_loaded(ms, binds, rest))
         self.dev.jobs.put((job, tr('Macros read')))
@@ -2501,7 +2535,8 @@ class App:
         self.dev.record = got
 
     def bind_ids(self):  # key name -> binding id
-        return LM_BIND if LM else {n: swap_iso(i) for n, i in self.cfg.get('keymap', {}).items()}
+        ids = LM_BIND if LM else {n: swap_iso(i) for n, i in self.cfg.get('keymap', {}).items()}
+        return {**ids, **{'Fn+' + n: i | 0x8000 for n, i in ids.items()}}
 
     def bind_names(self):
         return {i: n for n, i in self.bind_ids().items()}
@@ -3382,6 +3417,17 @@ if __name__ == '__main__':
         assert assign('Key_Numpad4', '') == (0x11, 3, b'H\0') and not app.cfg['binds'] and 72 not in app.kbind
         assert assign('Key_Numpad4', '') is None  # already normal: nothing to clear
         assert assign('Key_B', 2, tr('Mute')) is None  # no LED map for it
+        assert assign('Fn+Key_A', 2, tr('Mute')) == (30 | 0x8000, 2, '03') and app.bname == 'Fn+Key_A' and app.bfn.get()
+        assert app.mbind[30] == 1 and app.bhead.cget('text') == 'Fn + A'  # A without Fn keeps its macro
+        assert assign('Fn+Key_A', 'url', 'https://a.b') == (30 | 0x8000, 0, '') and 'Fn+Key_A' in app.cfg['binds']
+        assert assign('Fn+Key_A', '') == (0x11, 3, b'\x1e\x80') and not app.cfg['binds']
+        app.cfg['keymap'].update(Key_R=19, Key_UpArrow=0x41)
+        assert assign('Fn+Key_R', 0) is None and assign('Key_R', 0) == (19, 0, '') and assign('Key_R', '')
+        assert assign('Fn+Key_UpArrow', 0) == (0x8041, 0, '')  # and back: brighter, as from the factory
+        assert assign('Fn+Key_UpArrow', '') == (0x8041, 9, '04') and tr('Brighter') in app.bhint.cget('text')
+        assert all(b[1:] in dm.BINDS[b[0]] for b in DM_FN.values())
+        del app.cfg['keymap']['Key_R'], app.cfg['keymap']['Key_UpArrow']
+        app.bind_select('Key_A')
         app.cfg['keymap'].update(Key_Enter=28, Key_NonUsTilde=41)  # LED ids; the firmware's key ids are the other way round
         assert assign('Key_Enter', 0) == (41, 0, '') and assign('Key_NonUsTilde', 0) == (28, 0, '')
         assert assign('Key_Enter', '') == (0x11, 3, b')\0') and assign('Key_NonUsTilde', '') == (0x11, 3, b'\x1c\0')
@@ -3481,7 +3527,7 @@ if __name__ == '__main__':
         assert [LM_KEYMAP[HIDNAME[h]] for h in (0x29, 0x04, 0x2c, 0x4f, 0x5d)] == [46, 108, 148, 155, 122]
         # captured ActionFired: Esc, M1, Enter, A, Space, Right, Numpad5
         assert [LM_BIND['Key_' + n] for n in 'Escape M1 Enter A Space RightArrow Numpad5 NonUsBackslash'.split()] == [
-            1, 2, 10, 14, 42, 92, 101, 114] and set(LM_KEYMAP) - set(LM_BIND) == {'Key_Fn'}
+            1, 2, 10, 14, 42, 92, 101, 114] and [LM_BIND[n] for n in DIAL] == [112, 111, 110] and set(LM_KEYMAP) - set(LM_BIND) == {'Key_Fn'}
         assert parse_binds(bytes.fromhex('080002000207030002050400020605000208060002040900000380020604800205')) == {
             2: b'\2\7', 3: b'\2\5', 4: b'\2\6', 5: b'\2\x08', 6: b'\2\4', 9: b'\0', 0x8003: b'\2\6', 0x8004: b'\2\5'}
         assert parse_binds(bytes.fromhex('030002000a010003000a02000900057a')) == {2: b'\n\1\0', 3: b'\n\2\0'}  # 05: unknown

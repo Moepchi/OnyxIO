@@ -116,6 +116,9 @@ Mitschnitt vom 13.12.2026 (IO Center 1.4.1, Firmware 1.32.0), stimmt mit der Fir
 - **Tasten-IDs** (Belegung, ActionFired, InputEvent) = LED-IDs, außer bei ISO-Tastaturen Enter und #: Enter hat Taste 41 und LED 28, # hat
   Taste 28 und LED 41. Die Firmware tauscht nur für die LEDs (`FUN_0800d6cc`); gleich in IO Centers `dark_mount_keys_mapping.json`.
 - Tasten-ID `| 0x8000` = mit gedrückter Fn-Taste (Mitschnitt Light Mount: IO Center setzt und löscht solche Belegungen).
+  `ActionFired` meldet sie auch mit diesem Bit (Firmware 1.32.0, `FUN_08010284`). R und Pause sperrt IO Center auf dieser Ebene.
+  Werksbelegung der Dark Mount: `DM_FN` in deck.py (Pfeile = Beleuchtung, Block darüber = Medien).
+- Regler der Light Mount: 110 rechts, 111 links, 112 drücken (aus dem Manifest, Drehen noch nicht im Mitschnitt gesehen).
 - 08 Profile `[01][UUID 16 Byte]` = bestimmtes Profil wählen (Mitschnitt Light Mount); führt der PC aus.
 - **Light Mount:** eigene Tasten-IDs (`LM_BIND` in deck.py, aus `light_mount_keys_mapping.json`), LED-IDs sind andere. Im Mitschnitt vom
   17.12.2026 (Firmware 2.3.0) gesehen: `SetBinding 0e 00 00` (A ohne Funktion), `ClearBinding 0e 00`, M1-M5 mit Media und Makro,

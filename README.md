@@ -16,8 +16,8 @@
 *Formerly Dark Mount Deck.* A lean, open replacement for IO Center for the **be quiet! Dark Mount** keyboard on Windows (Linux experimental): the eight display keys
 work like a Stream Deck, plus lighting and macros. One Python program, no installer, no account, no telemetry.
 
-**Light Mount (experimental):** lighting (effects, layers, reactive keys) and macros on M1–M5 work, tested remotely
-by one user so far; key assignment is new and untested. No display keys or Media Dock on that board. Reports welcome as
+**Light Mount (experimental):** lighting (effects, layers, reactive keys) and macros on M1–M5 work, as does
+key assignment, tested by two users so far; turning the dial and the Fn layer are new and untested. No display keys or Media Dock on that board. Reports welcome as
 GitHub issues, captures with the [capture kit](tools/lightmount-capture).
 
 **[Deutsch weiter unten](#deutsch)**
@@ -73,7 +73,8 @@ GitHub issues, captures with the [capture kit](tools/lightmount-capture).
 - Record keyboard and mouse, edit steps and delays, playback once / while held / repeat.
 - **Key assignment:** click any key on the keyboard picture and give it another job: another key or shortcut, media, mouse,
   Windows functions, lighting, a macro (all stored on the keyboard) or a program, website, text or command (run by OnyxIO).
-  On the Light Mount macros go on M1–M5 only.
+  Each key has a second job for when Fn is held. On the Light Mount the dial counts as three keys (press, turn left,
+  turn right), and macros go on M1–M5 only.
 - Assign a macro to a key or unbind it.
 
 ### Media Dock
@@ -155,8 +156,8 @@ MIT – see [LICENSE](LICENSE). Stream Deck plugins keep their own licenses. "be
 funktionieren wie ein Stream Deck, dazu Beleuchtung und Makros. Ein Python-Programm, kein Installer, kein Konto,
 keine Telemetrie.
 
-**Light Mount (experimentell):** Beleuchtung (Effekte, Ebenen, reaktive Tasten) und Makros auf M1–M5 laufen, bisher
-von einem Nutzer aus der Ferne getestet; die Tastenbelegung ist neu und ungetestet. Displaytasten und Media Dock gibt es
+**Light Mount (experimentell):** Beleuchtung (Effekte, Ebenen, reaktive Tasten) und Makros auf M1–M5 laufen, ebenso die
+Tastenbelegung, bisher von zwei Nutzern getestet; Drehen am Regler und die Fn-Ebene sind neu und ungetestet. Displaytasten und Media Dock gibt es
 dort nicht. Rückmeldungen gern als GitHub-Issue, Mitschnitte mit dem [Mitschnitt-Kit](tools/lightmount-capture).
 
 > Inoffizielles Community-Projekt, nicht verbunden mit be quiet! oder Elgato. Es spricht mit der Tastatur nur über
@@ -202,7 +203,8 @@ dort nicht. Rückmeldungen gern als GitHub-Issue, Mitschnitte mit dem [Mitschnit
 - Tastatur und Maus aufnehmen, Schritte und Pausen bearbeiten, abspielen einmal / solange gedrückt / wiederholen.
 - **Tastenbelegung:** jede Taste im Tastaturbild anklicken und ihr eine andere Aufgabe geben: andere Taste oder Kürzel,
   Medien, Maus, Windows-Funktionen, Beleuchtung, Makro (alles auf der Tastatur gespeichert) oder Programm, Website, Text
-  oder Befehl (führt OnyxIO aus). Auf der Light Mount gehen Makros nur auf M1–M5.
+  oder Befehl (führt OnyxIO aus). Jede Taste hat eine zweite Aufgabe für gedrücktes Fn. Auf der
+  Light Mount zählt der Regler als drei Tasten (drücken, links, rechts), und Makros gehen nur auf M1–M5.
 - Makro einer Taste zuweisen oder lösen.
 
 ### Media Dock
