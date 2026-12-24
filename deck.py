@@ -815,6 +815,7 @@ class Device(threading.Thread):
         self.light = False  # a Light Mount is connected
         self.on_model = lambda: None  # the keyboard found is not the model the interface was built for
         self.game, self.locks, self.on_game = False, None, lambda: None  # Game Mode on, what it blocks (None = unknown)
+        self.pad = None  # last NumpadModule.GetState answer, logged when it changes (issue #5: numpad on the left)
 
     def run(self):
         misses = 0  # connects in a row without any answer
@@ -866,6 +867,9 @@ class Device(threading.Thread):
                     lights, now = self.lights, time.monotonic()
                     if not ql.light:
                         self.dock_sync(ql, dock, now)
+                        if now - alive > 2:
+                            self.pad_state(ql.keep_alive())
+                            alive = now
                     elif lights and now - alive > 1:  # its 3 s session timeout may not count realtime frames
                         ql.keep_alive()
                         alive = now
@@ -988,6 +992,11 @@ class Device(threading.Thread):
                     ql.dock_image(1, ImageOps.fit(Image.open(io.BytesIO(m[1])), (70, 70)))
                 except dm.QLinkError:  # IO Center gets InvalidParameter here now and then, too
                     pass
+
+    def pad_state(self, p):
+        if p != self.pad:
+            log.info('numpad state %s', p.hex() if p else p)
+            self.pad = p
 
     def upload(self, ql, i, force):
         """True when key i is done, False to try again later.
@@ -3562,6 +3571,11 @@ if __name__ == '__main__':
         assert set(TURN) < {'', 0, 1, 2, 3, 7, 9, 10} and all(
             set(v) <= set(dm.BINDS[a].values()) for a, v in TURN.items() if v)
         seen, dev = [], Device(None, None)
+        with __import__('unittest.mock').mock.patch.object(log, 'info', lambda *a: seen.append(a[1])):
+            for p in (b'\1\2', b'\1\2', b'\1\1'):
+                dev.pad_state(p)
+        assert seen == ['0102', '0101'] and dev.pad == b'\1\1'
+        seen.clear()
         dev.on_model = lambda: seen.append('switch')
         with __import__('unittest.mock').mock.patch.object(dm, 'QLink', lambda: types.SimpleNamespace(
                 light=not LM, close=lambda: seen.append('close'))):

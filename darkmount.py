@@ -173,9 +173,9 @@ class QLink:
 
     def keep_alive(self):
         if self.light:  # no 0x20 there; Root.KeepAlive (0x01/0x03, no params) as IO Center sends it to the Light Mount
-            self.call(0x01, 0x03)
-        else:  # ponytail: Dark Mount keeps the verified read, Root.KeepAlive was not checked on it
-            self.call(0x20, 0x01)
+            return self.call(0x01, 0x03)
+        # ponytail: Dark Mount keeps the verified read, Root.KeepAlive was not checked on it
+        return self.call(0x20, 0x01)  # NumpadModule.GetState: 01 02 = attached, right
 
     def set_binding(self, key, action, data=b''):  # Bindings.SetBinding [key u16][action][data], ids: PROTOCOL.md
         self.call(0x11, 0x02, struct.pack('<HB', key, action) + data)
