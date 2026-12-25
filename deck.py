@@ -17,7 +17,7 @@ import darkmount as dm
 import lang, sdhost
 from lang import LANGS, tr
 
-VERSION = '1.11.0'  # raise together with the release tag, the update hint compares against it
+VERSION = '1.12.0'  # raise together with the release tag, the update hint compares against it
 REPO = 'Moepchi/OnyxIO'
 WIN = sys.platform == 'win32'  # everything else is treated as Linux
 FONT = 'arialbd.ttf' if WIN else 'DejaVuSans-Bold.ttf'  # Pillow finds both by name in the system font folders
@@ -167,11 +167,15 @@ LAYOUTNAMES = {'DE': 'Deutsch (ISO)', 'US': 'US (ANSI)', 'UK': 'UK (ISO)'}
 def build_layout(name):  # (re)build the board globals for the chosen layout; called at start and reused by the tests
     global KEYS, KEYNAMES, KEYPOS
     KEYS = [k for y, x, spec in LAYOUTS[name] for k in _row(y, x, spec)]
+    if not LM and NUMPAD == 'left':  # Dark Mount, numpad on the left: it moves to 0, the board 6 units right
+        KEYS = [(n, lb, x - 20.25 if x >= 20 else x + 6, y, w) for n, lb, x, y, w in KEYS]
     if LM:  # Light Mount: numpad 1.75 units closer, Dial + M1-M5 in a column left of the board
         KEYS = [(n, lb, x - 1.75 if x >= 20 else x, y, w) for n, lb, x, y, w in KEYS] + [
             ('Key_Dial', '◎', -1.25, 0, 1), *((f'Key_M{i}', f'M{i}', -1.25, i + .25, 1) for i in range(1, 6))]
     KEYNAMES = list(dict.fromkeys(k[0] for k in KEYS))
     KEYPOS = {n: (x + w / 2, y + .5) for n, _, x, y, w in reversed(KEYS)}  # reversed: a key's first part wins
+    if not LM and NUMPAD is None:  # numpad not attached: its keys keep their names and places, but are not drawn
+        KEYS = [k for k in KEYS if k[2] < 20]
 
 
 def _pick_layout():  # deck.json "layout" picks the board; tests and anything unknown use the full ISO-DE board
@@ -182,19 +186,25 @@ def _pick_layout():  # deck.json "layout" picks the board; tests and anything un
     return v if v in LAYOUTS else 'DE'
 
 
-LM = False  # board globals describe a Light Mount, see use_light_mount
+LM, NUMPAD = False, 'right'  # board globals describe a Light Mount (use_light_mount), where the numpad is (use_side)
 LAYOUT = 'DE' if sys.argv[1:2] == ['test'] else _pick_layout()
 build_layout(LAYOUT)
-# Edge LEDs: the ids IO Center streams for its edge layer (keyboard top/bottom/left, numpad top/bottom/right).
-# 128-138 (right keyboard edge under the numpad) and 170 never get a color from it.
-FRAMES = {'Frame_Keyboard': (*range(106, 128), *range(139, 170)), 'Frame_Numpad': tuple(range(171, 192))}
+# Edge LEDs, names and ids from IO Center's dark_mount_leds_mapping.json. The side that touches the numpad sits under it:
+# IO Center and the firmware never light it, neither does OnyxIO. Numpad right: keyboard Right 128-138 and numpad Left
+# 170 + 193-201; numpad left: keyboard Left 106 + 161-169 and numpad Right 176-185 (NumpadModule.GetState 01 01 / 01 02).
+# The bottom LED of each of those sides (Right11 138, Left11 192 / 160, Right11 186) sits in the corner and stays lit.
+EDGE_IDS = {**{f'Led_KeyboardTop{m}': 106 + m for m in range(1, 22)}, **{f'Led_KeyboardBottom{m}': 160 - m for m in range(1, 22)},
+            'Led_KeyboardLeft1': 106, **{f'Led_KeyboardLeft{m}': 171 - m for m in range(2, 12)},
+            **{f'Led_KeyboardRight{m}': 127 + m for m in range(1, 12)},
+            **{f'Led_NumpadTop{m}': 170 + m for m in range(1, 6)}, **{f'Led_NumpadBottom{m}': 192 - m for m in range(1, 6)},
+            'Led_NumpadLeft1': 170, **{f'Led_NumpadLeft{m}': 203 - m for m in range(2, 12)},
+            **{f'Led_NumpadRight{m}': 175 + m for m in range(1, 12)}}
 M, MT = .55, 1.15  # gap between the keys and the edge LEDs, in key units; top: room for the display keys
-FRAME_BOX = {'Frame_Keyboard': (-M, -MT, 18.25 + M, 6.25 + M), 'Frame_Numpad': (20.25 - M, -MT, 24.25 + M, 6.25 + M)}
-KEY_LEDS, ALL_LEDS = range(1, 106), 192  # key LEDs 1..105 (id 0 lights nothing), edges 106..191
+KEY_LEDS, ALL_LEDS = range(1, 106), 202  # key LEDs 1..105 (id 0 lights nothing), edges 106..201
 U, PAD, LED_R = 40, 22, 8  # px per key unit, canvas margin and edge LED radius in the per-key picture
 PADY, MINI = 34, 36  # canvas margin above/below; display key size in the picture (px)
 KB_W, KB_H = 2 * PAD + (24.25 + 2 * M) * U, 2 * PADY + (6.25 + M + MT) * U  # picture size at scale 1
-FPS, WAVE, CENTER = 25, 12, (11.6, 3.1)  # frames/s; key units per color cycle; middle for Tornado
+FPS, WAVE = 25, 12  # frames/s; key units per color cycle
 RIPPLE = (30, 28)  # ring speed (units/s per speed frac), reach where it dies (~board diagonal) — tune; width is per layer
 PV_FPS, PV_PRESS = 25, 0.7  # live-preview frame rate and how often a random key "presses" (s), so Reactive / Ripple move
 # IO Center profile effects are an index into its std::variant<Breathing, ColorWave, Gif, Image, Matrix,
@@ -207,40 +217,57 @@ MOTION = ['Still', 'Linear', 'Radial', 'Spiral', 'Random']  # Custom: how the co
 REACT = ['None', 'Flash', 'Wave']  # Custom: what a key press does on top of the field
 
 
-def _frame_pos():
-    """Edge LED id -> (x, y) in key units, from IO Center's own edge stream (a horizontal color wave). Each edge is a
-    ring. Keyboard: 106 at the left end, 107-127 along one long side, 128-138 the right side (under the numpad, never
-    lit), 139-159 back along the other long side, 160-169 the left side. Numpad: 171-175, right side 176-186, 187-191.
-    106-127 is the top, the ring runs clockwise (checked: 'Hoch' runs up the edge)."""
-    (x0, y0, x1, y1), (nx0, ny0, nx1, ny1) = FRAME_BOX['Frame_Keyboard'], FRAME_BOX['Frame_Numpad']
-    x, nx = (lambda k: x0 + k * (x1 - x0) / 21), (lambda j: nx0 + j * (nx1 - nx0) / 4)
-    pos = {106 + k: (x(k), y0) for k in range(22)}
-    pos.update({160 - k: (x(k), y1) for k in range(1, 22)})
-    pos.update({159 + j: (x0, y1 - j * (y1 - y0) / 11) for j in range(1, 11)})
-    pos.update({171 + j: (nx(j), ny0) for j in range(5)})
-    pos.update({175 + j: (nx1, ny0 + j * (ny1 - ny0) / 12) for j in range(1, 12)})
-    pos.update({191 - j: (nx(j), ny1) for j in range(5)})
+EDGE_T, EDGE_GAP = .3, .06  # edge LED strip: thickness, gap between two strips (key units)
+
+
+def _frame_pos(kx):
+    """Edge LED name -> (x, y, half width, half height) in key units: like IO Center, each edge of a box is cut into
+    equal strips, one per LED, numbered left to right / top to bottom (checked with a color wave and 'Hoch')."""
+    pos = {}
+    for mod, (l, t, r, b), n in (('Keyboard', FRAME_BOX['Frame_Keyboard'], 21), ('Numpad', FRAME_BOX['Frame_Numpad'], 5)):
+        w, h = (r - l) / n, (b - t) / 11
+        for m in range(1, n + 1):
+            x = l + (m - .5) * w
+            pos[f'Led_{mod}Top{m}'], pos[f'Led_{mod}Bottom{m}'] = (x, t, w / 2 - EDGE_GAP, EDGE_T / 2), (x, b, w / 2 - EDGE_GAP, EDGE_T / 2)
+        for m in range(1, 12):
+            y = t + (m - .5) * h
+            pos[f'Led_{mod}Left{m}'], pos[f'Led_{mod}Right{m}'] = (l, y, EDGE_T / 2, h / 2 - EDGE_GAP), (r, y, EDGE_T / 2, h / 2 - EDGE_GAP)
     return pos
 
 
-FRAMEPOS = _frame_pos()
+def use_side(side):
+    """Dark Mount: rebuild the board globals for the numpad 'left', 'right' or None (not attached). deck.json "numpad"
+    keeps the side; when it changes (Device.on_side) App.switch_side redraws the pictures."""
+    global NUMPAD, NPX, FRAME_BOX, CENTER, FRAMES, FRAMEPOS, FRAMELEDS, HIDDEN, FRAMESIZE
+    left = side == 'left'
+    NUMPAD, NPX, kx = side, 0 if left else 20.25, 6 if left else 0  # NPX: x of the numpad's first key column
+    build_layout(LAYOUT)
+    FRAME_BOX = {'Frame_Keyboard': (kx - M, -MT, kx + 18.25 + M, 6.25 + M), 'Frame_Numpad': (NPX - M, -MT, NPX + 4 + M, 6.25 + M)}
+    pos = _frame_pos(kx)
+    if side is None:
+        del FRAME_BOX['Frame_Numpad']
+    CENTER = (24.25 - 11.6 if left else 11.6, 3.1)  # middle for Tornado
+    hidden = (('Led_KeyboardLeft', 'Led_NumpadRight') if left else ('Led_KeyboardRight', 'Led_NumpadLeft') if side else
+              ('Led_Numpad',))
+    FRAMELEDS = dict(EDGE_IDS)  # all of them, covered or not: each side keeps its own layers when the numpad moves
+    FRAMEPOS = {i: pos[n][:2] for n, i in FRAMELEDS.items()}
+    FRAMESIZE = {i: pos[n][2:] for n, i in FRAMELEDS.items()}  # half size of each strip in the picture
+    FRAMES = {g: tuple(sorted(i for n, i in FRAMELEDS.items() if n.startswith(g.replace('Frame_', 'Led_'))))
+              for g in ('Frame_Keyboard', 'Frame_Numpad')}
+    # covered: drawn dark, sent black (a LED keeps its last color); the bottom LED of a covered side sits in the corner and
+    # shows around it, it stays lit. Without numpad its edges count as covered and are not drawn.
+    HIDDEN = {i for n, i in EDGE_IDS.items() if n.startswith(hidden) and (side is None or not n.endswith('11'))}
 
 
-def _frame_names():
-    """IO Center's edge LED names (Led_KeyboardTop1 ...) -> LED id.
-    ponytail: assumes IO Center counts each side left to right / top to bottom (unchecked; only matters for imported
-    profiles that light part of an edge)."""
-    sides = {'KeyboardTop': range(107, 128), 'KeyboardBottom': range(139, 160), 'KeyboardLeft': (106, *range(160, 170)),
-             'NumpadTop': range(171, 176), 'NumpadBottom': range(187, 192), 'NumpadRight': range(176, 187)}
-    out = {}
-    for side, ids in sides.items():
-        upright = side.endswith(('Left', 'Right'))
-        ids = sorted(ids, key=lambda i: FRAMEPOS[i][::-1] if upright else FRAMEPOS[i])
-        out.update({f'Led_{side}{n}': i for n, i in enumerate(ids, 1)})
-    return out
+def _pick_side():
+    try:
+        v = json.loads(CFG.read_text('utf-8')).get('numpad', 'right')
+    except (OSError, ValueError):
+        v = 'right'
+    return v if v in ('left', 'right') else None
 
 
-FRAMELEDS = _frame_names()
+use_side('right' if sys.argv[1:2] == ['test'] else _pick_side())
 # Light Mount, from IO Center's manifest: key LEDs 45-157 in this order (_ = none), the top edge 0-44 left to right,
 # IO Center also lists side edges (158-167), which this keyboard does not have. The map is fixed, no calibration.
 LM_KEYS = ('Dial Escape F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 PrintScreen ScrollLock PauseBreak M1 GraveAccentAndTilde '
@@ -282,7 +309,8 @@ def swap_iso(i):
 
 
 def use_light_mount():  # rebind the board globals to the Light Mount; positions in key units from IO Center's picture
-    global LM, FRAMES, M, MT, FRAME_BOX, KEY_LEDS, ALL_LEDS, KB_W, KB_H, CENTER, FRAMEPOS, FRAMELEDS
+    global LM, FRAMES, M, MT, FRAME_BOX, KEY_LEDS, ALL_LEDS, KB_W, KB_H, CENTER, FRAMEPOS, FRAMELEDS, HIDDEN
+    HIDDEN = set()
     LM = True
     build_layout(LAYOUT)
     unit = lambda px: (px - 118) / 44  # IO Center draws 44 px per key unit, Esc's left edge at 118
@@ -814,6 +842,7 @@ class Device(threading.Thread):
         self.dock_got = None  # fn(image): wants the idle image that is on the dock, read piece by piece (dock_sync)
         self.light = False  # a Light Mount is connected
         self.on_model = lambda: None  # the keyboard found is not the model the interface was built for
+        self.on_side = lambda side: None  # the numpad was moved: 'left', 'right' or None (taken off)
         self.game, self.locks, self.on_game = False, None, lambda: None  # Game Mode on, what it blocks (None = unknown)
         self.pad = None  # last NumpadModule.GetState answer, logged when it changes (issue #5: numpad on the left)
 
@@ -993,10 +1022,13 @@ class Device(threading.Thread):
                 except dm.QLinkError:  # IO Center gets InvalidParameter here now and then, too
                     pass
 
-    def pad_state(self, p):
+    def pad_state(self, p):  # NumpadModule.GetState: 01 01 = attached left, 01 02 = right, 00 00 = off
         if p != self.pad:
             log.info('numpad state %s', p.hex() if p else p)
             self.pad = p
+            side = {b'\1\1': 'left', b'\1\2': 'right', b'\0\0': None}.get(p, NUMPAD)
+            if side != NUMPAD:
+                self.on_side(side)
 
     def upload(self, ql, i, force):
         """True when key i is done, False to try again later.
@@ -1619,6 +1651,7 @@ class App:
         self.dev.dock_got = lambda im: self.ui.put(lambda: self.show_on_dock(im))
         self.dev.on_game = lambda: self.ui.put(self.game_changed)
         self.dev.on_model = lambda: self.ui.put(lambda: self.root.after(0, self.switch_model))  # not inside poll: it closes the window
+        self.dev.on_side = lambda side: self.ui.put(lambda: self.switch_side(side))
         self.dev.on_dock = lambda step: step and self.cfg['dock']['pages'] and self.ui.put(
             lambda: self.goto(self.cfg['page'] + step))
         # plugin extras (sdhost: onyxio.*); with layers the frame reads host.light live, nothing to rebuild
@@ -1806,7 +1839,7 @@ class App:
     # --- live preview: run the very same led_color the keyboard gets, animated, onto the picture ------------------------
     def preview_sync(self):  # rebuild the render plan + LED-id -> canvas-name map after any lighting change
         keymap = self.cfg.get('keymap', {})
-        self.pv_plan = light_plan(self.layers, self.cfg['light'], keymap)
+        self.pv_plan = light_plan(self.lit_layers(), self.cfg['light'], keymap)
         self.pv_pos = {i: p['pos'] for i, p in self.pv_plan.items()}
         self.pv_names = {i: n for n, i in {**keymap, **FRAMELEDS}.items()}
 
@@ -1925,14 +1958,14 @@ class App:
         d = ImageDraw.Draw(im)
         for name, oval, box, fill, edge, w in self.shapes:
             fill = cols.get(name, fill)
-            (d.ellipse if oval else d.rectangle)(box, fill=fill, outline=edge or fill, width=w)
+            (d.ellipse if oval and LM else d.rectangle)(box, fill=fill, outline=edge or fill, width=w)
         im.paste(self.labels, (0, 0), self.labels)
         self.kb_photo.paste(im)
 
     def draw_keys(self):
         m = self.cfg.get('keymap', {})
         mine = set(self.cur()['keys']) if self.cur() else set()
-        owner = {n: L for L in reversed(self.layers) for n in L['keys']}
+        owner = {n: L for L in reversed(self.lit_layers()) for n in L['keys']}
         base = self.cfg['light']  # everything without a layer shows the base effect
         look = lambda L, x, y: '#%02x%02x%02x' % led_color({**_prep(L, x, y), 'b': 1}, 0, None)  # still, full bright
         cx, cy, k = self.kx, self.ky, self.k
@@ -1946,16 +1979,20 @@ class App:
         for x0, y0, x1, y1 in FRAME_BOX.values():
             c.rectangle((cx(x0), cy(y0), cx(x1), cy(y1)), outline=LINE)
         mid = (cy(-MT) + r + cy(1.25)) / 2  # between the numpad's top LEDs and its keys
-        for i in range(0 if LM else 8):  # the Light Mount has no display keys
-            x, y = cx(20.75 + i % COLS), mid + (mini / 2 + 2 * k) * (1 if i >= COLS else -1)
+        for i in range(0 if LM or NUMPAD is None else 8):  # the Light Mount has no display keys, nor a board without numpad
+            x, y = cx(NPX + .5 + i % COLS), mid + (mini / 2 + 2 * k) * (1 if i >= COLS else -1)
             x, y, n = round(x - mini / 2), round(y - mini / 2), round(mini)
             self.disps[i] = x, y, x + n, y + n
             c.rectangle((x - 1, y - 1, x + n, y + n), fill=FIELD, outline=LINE)
             self.draw_mini(i)
         for name, i in FRAMELEDS.items():
+            if NUMPAD is None and name.startswith('Led_Numpad') and not LM:
+                continue
             x, y = FRAMEPOS[i]
-            self.shapes.append((name, True, (cx(x) - r, cy(y) - r, cx(x) + r, cy(y) + r), look(owner.get(name, base), x, y),
-                                SEL if name in mine else LINE, round(max(1, 3 * k)) if name in mine else 1))
+            hw, hh = FRAMESIZE[i] if i in FRAMESIZE else (LED_R / U, LED_R / U)  # Light Mount: still round dots
+            self.shapes.append((name, True, (cx(x - hw), cy(y - hh), cx(x + hw), cy(y + hh)),
+                                look(owner.get(name, base), x, y),
+                                SEL if name in mine else LINE if LM else None, round(max(1, 3 * k)) if name in mine else 1))
         seen = set()
         for name, label, x, y, w in KEYS:
             if self.cal is None:
@@ -1982,7 +2019,8 @@ class App:
                'Breathing and Reactive the direction does not matter. “+” adds a layer above it; click its keys and '
                'edge LEDs or drag a box around them.') if not self.cur() else
             tr('Click keys and edge LEDs or drag a box around them (Shift = add, Ctrl = toggle; blue outline = in this '
-               'layer). The keyboard shows layers only while this program runs, the base effect afterwards.')
+               'layer). The keyboard shows layers only while this program runs, the base effect afterwards. '
+               'Edges covered by the numpad stay off.')
             + (tr(' {n} keys have no LED yet.', n=n) if n else '')))
 
     def tags_at(self, *box):  # key / edge LED names under a point or inside a box on the picture
@@ -2015,7 +2053,12 @@ class App:
         old = set(L['keys'])
         new = names if how == 'set' else old | names if how == 'add' else old ^ names
         L['keys'] = [n for n in (*KEYNAMES, *FRAMELEDS) if n in new]
+        off = (set(self.cfg.get('off', [])) | old - new) - {n for L in self.layers for n in L['keys']}
+        self.cfg['off'] = [n for n in (*KEYNAMES, *FRAMELEDS) if n in off]  # taken out of a layer: dark, not the base effect
         self.layers_changed()
+
+    def lit_layers(self):  # the layers, then one that keeps LEDs taken out of a layer dark
+        return [*self.layers, {**self.cfg['light'], 'effect': 0, 'colors': ['#000000'], 'keys': self.cfg.get('off', [])}]
 
     def kb_click(self, name):  # calibration: the key that is lit now
         if name in KEYPOS:
@@ -2026,17 +2069,16 @@ class App:
     def select_all_keys(self):
         L = self.cur()
         if L:
-            L['keys'] = [] if L['keys'] else [*KEYNAMES, *FRAMELEDS]
-            self.layers_changed()
+            self.kb_pick(set(L['keys']) or {*KEYNAMES, *FRAMELEDS}, 'switch')
 
     def push_lights(self):
         if hasattr(self, 'pv_plan'):
             self.preview_sync()  # keep the live preview in step with every edit
-        if not self.layers and not self.host.light:
+        if not self.layers and not self.cfg.get('off') and not self.host.light:
             self.dev.lights = None
             return
         keymap = self.cfg.get('keymap', {})
-        plan = light_plan(self.layers, self.cfg['light'], keymap)
+        plan = light_plan(self.lit_layers(), self.cfg['light'], keymap)
         pos = {i: p['pos'] for i, p in plan.items()}  # a Ripple layer needs every press's LED position
         ids = {**keymap, **FRAMELEDS}  # LED names plugins use -> LED ids
 
@@ -2046,7 +2088,7 @@ class App:
                 if 'all' in leds:
                     frame = dict.fromkeys(frame, leds['all'])
                 frame.update({ids[n]: c for n, c in leds.items() if n in ids})
-            return frame
+            return frame if LM else {**frame, **dict.fromkeys(HIDDEN, (0, 0, 0))}
         self.dev.lights = lights
 
     def calibrate(self):  # light one LED after the other, the user clicks the key that is lit
@@ -2816,6 +2858,26 @@ class App:
         self.restart = True
         self.root.destroy()
 
+    def switch_side(self, side):  # the numpad was moved or taken off: new geometry, pictures and realtime plan
+        if LM or side == NUMPAD:
+            return
+        if NUMPAD:
+            self.cfg['numpad_last'] = NUMPAD
+        last = self.cfg.get('numpad_last')  # the side it was on, also across "taken off"
+        use_side(side)
+        if side and last and side != last:  # moved: left and right edges swap their layers and "off", mirrored
+            sw = {n: n.replace('Left', '\0').replace('Right', 'Left').replace('\0', 'Right')
+                  for n in EDGE_IDS if 'Left' in n or 'Right' in n}
+            for keys in [L['keys'] for L in self.layers] + [self.cfg.setdefault('off', [])]:
+                keys[:] = [sw.get(n, n) for n in keys]
+        if side:
+            self.cfg['numpad_last'] = side
+        self.cfg['numpad'] = side or 'none'
+        save(self.cfg)
+        self.draw_keys()
+        self.binds_paint()
+        self.push_lights()
+
     def set_layout(self, code):  # the board table is fixed at start, like the language: save, close, come back
         if code != self.cfg.get('layout') and self.apply():
             self.cfg['layout'] = code
@@ -3217,7 +3279,7 @@ if __name__ == '__main__':
         frame = app.dev.lights(0, {})
         assert frame[30] == (1, 2, 3) and frame[107] == (4, 5, 6) and len(frame) > 100
         app.host.light = {'p': {'all': (9, 9, 9)}}
-        assert set(app.dev.lights(0, {}).values()) == {(9, 9, 9)}
+        assert {c for i, c in app.dev.lights(0, {}).items() if i not in HIDDEN} == {(9, 9, 9)}  # hidden: black
         app.host.light = {}
         app.host.on_light()
         assert app.dev.lights is None  # back to the keyboard's own effect
@@ -3242,7 +3304,7 @@ if __name__ == '__main__':
         for g, ids in FRAMES.items():
             x0, y0, x1, y1 = FRAME_BOX[g]
             assert all(x0 - .01 <= FRAMEPOS[i][0] <= x1 + .01 and y0 - .01 <= FRAMEPOS[i][1] <= y1 + .01 for i in ids), g
-        assert len(FRAMELEDS) == 74 and set(FRAMELEDS.values()) == set(FRAMEPOS)
+        assert len(FRAMELEDS) == 96 and set(FRAMELEDS.values()) == set(FRAMEPOS)  # covered ones too
         assert FRAMELEDS['Led_KeyboardTop1'] == 107 and FRAMELEDS['Led_KeyboardLeft1'] == 106
         assert FRAMELEDS['Led_KeyboardBottom1'] == 159 and FRAMELEDS['Led_NumpadRight1'] == 176
         # effects
@@ -3337,7 +3399,33 @@ if __name__ == '__main__':
         assert frame[176] == (0, 0, 128)  # numpad right edge not in the layer
         app.drag(ev(*pt('Key_A')), 0)
         app.drag(ev(*pt('Key_A'), 4), 2)  # Ctrl: A off again
-        assert app.layers[0]['keys'] == [f'Led_NumpadTop{j}' for j in range(1, 6)] and app.dev.lights(0, {})[5] == (0, 0, 128)
+        assert app.layers[0]['keys'] == [f'Led_NumpadTop{j}' for j in range(1, 6)] and app.dev.lights(0, {})[5] == (0, 0, 0)
+        app.cfg['off'] = []  # taken out = dark; the rest of the test expects the base effect there
+        assert app.dev.lights(0, {})[130] == (0, 0, 0)  # under the numpad: sent black
+        assert any(s[0] == 'Led_KeyboardRight5' for s in app.shapes)  # covered: drawn and selectable, off on the keyboard
+        app.switch_side('left')  # redrawn in place: numpad left, its outer side lit
+        assert any(s[0] == 'Led_NumpadLeft5' for s in app.shapes) and app.dev.lights(0, {})[130] != (0, 0, 0)
+        app.switch_side(None)
+        assert not any(s[0].startswith(('Led_Numpad', 'Key_Numpad')) for s in app.shapes) and not app.disps
+        app.switch_side('right')
+        assert any(s[0] == 'Led_NumpadLeft5' for s in app.shapes) and len(app.disps) == 8
+        app.layers.insert(0, {'name': 'm', 'keys': ['Led_KeyboardLeft3', 'Led_KeyboardRight7'], **LIGHT})
+        app.cfg['off'] = ['Led_NumpadRight2']
+        app.cfg.pop('numpad_last')  # as after a fresh start with the numpad right
+        app.switch_side(None)
+        app.switch_side('left')  # moved over "taken off": mirrored, the joint keeps the joint's choice
+        assert app.layers[0]['keys'] == ['Led_KeyboardRight3', 'Led_KeyboardLeft7'] and app.cfg['off'] == ['Led_NumpadLeft2']
+        app.switch_side('right')
+        del app.layers[0]
+        app.cfg['off'] = []
+        app.layers.insert(0, {'name': 'o', 'keys': ['Led_KeyboardTop3', 'Led_KeyboardTop4'], **LIGHT, 'effect': 0,
+                              'colors': ['#00ff00']})
+        app.lsel = 0
+        app.kb_pick({'Led_KeyboardTop4'}, 'switch')  # taken out: dark, not the base effect
+        assert app.cfg['off'] == ['Led_KeyboardTop4'] and app.dev.lights(0, {})[EDGE_IDS['Led_KeyboardTop4']] == (0, 0, 0)
+        app.kb_pick({'Led_KeyboardTop4'}, 'add')
+        assert app.cfg['off'] == [] and app.dev.lights(0, {})[EDGE_IDS['Led_KeyboardTop4']] != (0, 0, 0)
+        del app.layers[0]
         app.pv_on.set(True)
         app.kb_cols, seen = None, app.kb_seen
         assert not seen()  # the keys page covers it: the preview must not draw (it froze the window)
@@ -3376,6 +3464,7 @@ if __name__ == '__main__':
             iso = name != 'US'
             assert len(KEYNAMES) == n and set(KEYNAMES) <= set(KEYPOS) and set(KEYNAMES) - set(HID) == {'Key_Fn'}
             assert ('Key_NonUsTilde' in KEYNAMES) == iso and ('Key_Backslash' in KEYNAMES) == (not iso)
+            assert HIDDEN == {*range(128, 138), 170, *range(193, 202)}
             assert 'Key_Numpad7' in KEYNAMES and all(0 <= x <= 24.25 and 0 <= y <= 6.25 for x, y in KEYPOS.values())
             assert KEYPOS['Key_RightShift'][0] < 20.25 - M  # alpha block never reaches the numpad
         build_layout('DE')  # the rest of the tests assume the ISO-DE board
@@ -3534,6 +3623,17 @@ if __name__ == '__main__':
         root.after(300, root.quit)  # not update(): on a busy PC the live preview never runs dry, it hung
         root.mainloop()
         root.destroy()
+        geo = KEYPOS, FRAMEPOS, FRAMELEDS
+        use_side('left')
+        assert KEYPOS['Key_Numpad7'] == (.5, 2.75) and KEYPOS['Key_Escape'] == (6.5, .5) and 106 in HIDDEN
+        assert set(FRAMEPOS) == set(range(106, 202)) and FRAMES['Frame_Numpad'][0] == 170
+        assert HIDDEN == {106, *range(161, 170), *range(176, 186)}
+        assert all(x0 - .01 <= FRAMEPOS[i][0] <= x1 + .01 for g, (x0, _, x1, _) in FRAME_BOX.items() for i in FRAMES[g])
+        use_side(None)
+        assert 'Key_Numpad7' in KEYPOS and all(k[2] < 20 for k in KEYS) and HIDDEN == set(range(170, 202))
+        assert list(FRAME_BOX) == ['Frame_Keyboard']
+        use_side('right')
+        assert (KEYPOS, FRAMEPOS, FRAMELEDS) == geo
         use_light_mount()  # last: rebinds the board globals to the Light Mount
         assert len(LM_KEYMAP) == 112 and set(LM_KEYMAP) >= set(KEYNAMES) and LM_KEYMAP['Key_Escape'] == 46
         assert len(FRAMELEDS) == 45 and FRAMELEDS['Led_KeyboardTop45'] == 44
@@ -3575,6 +3675,11 @@ if __name__ == '__main__':
             for p in (b'\1\2', b'\1\2', b'\1\1'):
                 dev.pad_state(p)
         assert seen == ['0102', '0101'] and dev.pad == b'\1\1'
+        seen.clear()
+        dev.on_side = seen.append
+        for p in (b'\1\2', b'\0\0', b'\1\1', b'\1\1', b'\1\x09'):  # built for the right; unknown answers count as no move
+            dev.pad_state(p)
+        assert seen == [None, 'left'], seen
         seen.clear()
         dev.on_model = lambda: seen.append('switch')
         with __import__('unittest.mock').mock.patch.object(dm, 'QLink', lambda: types.SimpleNamespace(

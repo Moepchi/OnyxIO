@@ -206,10 +206,11 @@ DE = {
         'und Reaktiv spielt die Richtung keine Rolle. Mit „+“ kommt eine Ebene darüber; ihre Tasten und Rand-LEDs '
         'anklicken oder mit gedrückter Maus einrahmen.',
     'Click keys and edge LEDs or drag a box around them (Shift = add, Ctrl = toggle; blue outline = in this layer). '
-    'The keyboard shows layers only while this program runs, the base effect afterwards.':
+    'The keyboard shows layers only while this program runs, the base effect afterwards. Edges covered by the numpad '
+    'stay off.':
         'Tasten und Rand-LEDs anklicken oder mit gedrückter Maus einrahmen (Shift = dazu, Strg = an/aus; blau '
         'umrandet = in dieser Ebene). Ebenen zeigt die Tastatur nur, solange dieses Programm läuft, danach wieder '
-        'den Grundeffekt.',
+        'den Grundeffekt. Vom Numpad verdeckte Ränder bleiben aus.',
     ' {n} keys have no LED yet.': ' {n} Tasten haben noch keine LED.',
     # macros
     'Macros': 'Makros',

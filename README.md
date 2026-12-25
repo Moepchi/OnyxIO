@@ -59,7 +59,9 @@ GitHub issues, captures with the [capture kit](tools/lightmount-capture).
 - Base effect computed by the keyboard itself (keeps running without this program): Static, Color wave, Tornado,
   Breathing, Reactive, Matrix – with direction, one / two colors or gradient, brightness and speed.
 - **Layers** on top: pick keys and edge LEDs with a click or a drag box, each layer with its own effect (shown while
-  the program runs).
+  the program runs). LEDs taken out of a layer stay dark.
+- **Dark Mount numpad left or right**: picture, effects and edge LEDs follow the side it is plugged into; moving it
+  mirrors the edge settings, without a restart. Covered edges stay off but can still be set.
 - **OnyxIO-only layer effects** beyond the firmware's: **Ripple** (a colour wave spreads out from every pressed key,
   like a stone in water) and **Custom** – a building-block effect from a motion pattern, a press reaction and a scale,
   or switch on a **free formula** (`sin(t) + d/5`, …) for full control. See the
@@ -189,7 +191,9 @@ dort nicht. Rückmeldungen gern als GitHub-Issue, Mitschnitte mit dem [Mitschnit
 - Grundeffekt, den die Tastatur selbst rechnet (läuft auch ohne dieses Programm): Statisch, Farbwelle, Tornado,
   Atmen, Reaktiv, Matrix – mit Richtung, ein / zwei Farben oder Verlauf, Helligkeit und Tempo.
 - **Ebenen** darüber: Tasten und Rand-LEDs anklicken oder einrahmen, jede Ebene mit eigenem Effekt (sichtbar, solange
-  das Programm läuft).
+  das Programm läuft). Aus einer Ebene genommene LEDs bleiben dunkel.
+- **Dark-Mount-Numpad links oder rechts**: Bild, Effekte und Rand-LEDs richten sich nach der Seite, an der es steckt;
+  Umstecken spiegelt die Rand-Einstellung, ohne Neustart. Verdeckte Ränder bleiben aus, sind aber einstellbar.
 - **Nur-OnyxIO-Ebeneneffekte** über die der Firmware hinaus: **Wassertropfen** (eine Farbwelle breitet sich von jeder
   gedrückten Taste aus, wie ein Stein im Wasser) und **Baukasten** – ein Effekt aus Muster, Druckreaktion und Skala,
   oder per **freier Formel** (`sin(t) + d/5`, …) komplett selbst gebaut. Siehe das
