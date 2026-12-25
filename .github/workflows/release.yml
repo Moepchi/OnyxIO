@@ -24,10 +24,13 @@ jobs:
         shell: bash
         run: grep -q "^VERSION = '${GITHUB_REF_NAME#v}'" deck.py
       - run: pyinstaller OnyxIO.spec
+      - run: python tools/msix.py dist/OnyxIO.exe  # Microsoft Store package, uploaded to Partner Center by hand
       - uses: actions/upload-artifact@v4
         with:
           name: OnyxIO
-          path: dist/OnyxIO.exe
+          path: |
+            dist/OnyxIO.exe
+            dist/OnyxIO.msix
       - name: Attach to draft release
         if: github.ref_type == 'tag'
         shell: bash

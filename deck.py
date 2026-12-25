@@ -780,7 +780,21 @@ RUN = r'Software\Microsoft\Windows\CurrentVersion\Run'
 
 def autostart(on=None, name='OnyxIO'):
     """Autostart at login (per user, starts in the tray). None: report and repoint a moved program; True/False: set.
-    Windows: registry Run key. Linux: an XDG autostart .desktop file."""
+    Windows: registry Run key, Store build: the package's StartupTask. Linux: an XDG autostart .desktop file."""
+    if lang.STORE:
+        if name != 'OnyxIO':
+            return False
+        import asyncio
+        from winrt.windows.applicationmodel import StartupTask, StartupTaskState as S
+
+        async def go():
+            t = await StartupTask.get_async('OnyxIO')
+            if on:
+                await t.request_enable_async()
+            elif on is False:
+                t.disable()
+            return t.state in (S.ENABLED, S.ENABLED_BY_POLICY)
+        return asyncio.run(go())
     if not WIN:
         f = Path(os.environ.get('XDG_CONFIG_HOME') or Path.home() / '.config') / 'autostart' / f'{name}.desktop'
         if on is None:
@@ -1625,8 +1639,9 @@ class App:
         box.grid(row=2, column=1, sticky='w', pady=4)
         self.bar, self.upd_shown = head, False  # the update hint goes into the header
         self.upd = tk.BooleanVar(value=self.cfg.get('updates', False))  # opt-in: off, OnyxIO sends nothing anywhere
-        ttk.Checkbutton(f, text=tr('Check for updates'), variable=self.upd, command=self.set_updates,
-                        style='Switch.TCheckbutton' if sv_ttk else 'TCheckbutton').grid(row=3, column=0, columnspan=2, sticky='w', pady=(20, 6))
+        if not lang.STORE:  # the Store updates it
+            ttk.Checkbutton(f, text=tr('Check for updates'), variable=self.upd, command=self.set_updates,
+                            style='Switch.TCheckbutton' if sv_ttk else 'TCheckbutton').grid(row=3, column=0, columnspan=2, sticky='w', pady=(20, 6))
         if autostart(None, 'DarkMountDeck'):  # ponytail: moves the pre-rename (<= 1.4) entry, drop after a few releases
             autostart(False, 'DarkMountDeck'), autostart(True)
         self.auto = tk.BooleanVar(value=autostart())
@@ -2830,7 +2845,7 @@ class App:
                 self.upd_shown = True
                 ttk.Button(self.bar, text=tr('Update {v} available', v=tag), command=lambda: webbrowser.open(
                     f'https://github.com/{REPO}/releases/latest')).pack(side='right', padx=(0, 16), before=self.dot)
-        if self.cfg.get('updates'):
+        if self.cfg.get('updates') and not lang.STORE:
             threading.Thread(target=lambda: (t := newer_release()) and self.ui.put(lambda: hint(t)), daemon=True).start()
 
     def set_lang(self, code):  # texts are fixed at start: save, close, come back in the new language

@@ -5,7 +5,11 @@ from pathlib import Path
 
 LANGS = {'en': 'English', 'de': 'Deutsch'}
 FROZEN = getattr(sys, 'frozen', False)  # running as the PyInstaller .exe
-HOME = Path(sys.executable if FROZEN else __file__).parent  # deck.json, deck.log and plugins live here
+# Microsoft Store (MSIX) build: the install folder is read-only, so data goes to %LOCALAPPDATA%\OnyxIO
+STORE = FROZEN and sys.platform == 'win32' and ctypes.windll.kernel32.GetCurrentPackageFullName(
+    ctypes.byref(ctypes.c_uint32(0)), None) != 15700  # 15700: APPMODEL_ERROR_NO_PACKAGE
+HOME = Path(os.environ['LOCALAPPDATA']) / 'OnyxIO' if STORE else Path(sys.executable if FROZEN else __file__).parent  # deck.json, deck.log and plugins live here
+HOME.mkdir(exist_ok=True)
 
 
 def pick():
