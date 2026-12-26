@@ -44,6 +44,8 @@ GitHub issues, captures with the [capture kit](tools/lightmount-capture).
 - Node.js and HTML plugins (HTML ones run in a hidden Microsoft Edge).
 - The plugin's **settings page (Property Inspector) is embedded** right in the window.
 - Encrypted Marketplace plugins are skipped on purpose (no DRM circumvention); see `deck.log` for the list.
+- Each new image is a write to the keyboard's flash, so plugin images that change by themselves (clocks, meters)
+  go out at most every 10 minutes per key; adjustable under Settings → Display keys (minimum 10 s).
 - **Plugin extras:** besides the normal SDK events a plugin can send these over the same WebSocket
   (example: [`examples/onyxio-demo.sdPlugin`](examples/onyxio-demo.sdPlugin)):
 
@@ -182,6 +184,8 @@ dort nicht. Rückmeldungen gern als GitHub-Issue, Mitschnitte mit dem [Mitschnit
 - Node.js- und HTML-Plugins (HTML-Plugins laufen in einem unsichtbaren Microsoft Edge).
 - Die **Plugin-Einstellungen (Property Inspector) sind direkt ins Fenster eingebettet**.
 - Verschlüsselte Marketplace-Plugins werden bewusst übersprungen (keine DRM-Umgehung); Liste in `deck.log`.
+- Jedes neue Bild ist ein Schreibvorgang im Flash der Tastatur, deshalb gehen Plugin-Bilder, die sich von selbst ändern
+  (Uhr, Anzeigen), höchstens alle 10 Minuten pro Taste raus; einstellbar unter Einstellungen → Display-Tasten (mind. 10 s).
 - **Plugin-Extras:** Zusätzlich zu den normalen SDK-Ereignissen kann ein Plugin über denselben WebSocket
   `onyxio.setLight` (LEDs über allen Ebenen färben), `onyxio.setPage` (Seite wechseln) und `onyxio.dockText` (Text in der Medienansicht auf
   dem Media Dock) senden – Details in der Tabelle im englischen Teil, Beispiel unter
