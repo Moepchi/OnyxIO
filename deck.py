@@ -24,7 +24,7 @@ FONT = 'arialbd.ttf' if WIN else 'DejaVuSans-Bold.ttf'  # Pillow finds both by n
 CFG = lang.HOME / 'deck.json'
 ICON = Path(getattr(sys, '_MEIPASS', lang.HOME)) / 'icon.ico'  # bundled into the .exe
 COLS = 4  # 2 rows x 4 keys, like on the module
-MIN_GAP = 60  # s between two images on one key that nobody asked for (see Device.upload)
+MIN_GAP = 600  # s between two images on one key that nobody asked for (see Device.upload); deck.json "image_gap"
 DOCK_HOLD = 10  # s a mirrored display key stays on the dock before now playing returns
 DOCK = {'color': '#dc4d00', 'h24': True, 'saver': 1, 'after': 30, 'off': 0, 'image': '', 'media': True,
         'pages': True}  # IO Center's factory values
@@ -840,6 +840,7 @@ def save(cfg):
 class Device(threading.Thread):
     """Holds the keyboard session: uploads images, runs jobs, reports key presses; reconnects after unplug/standby.
     look(i) -> image for key i; on_key(i, down) runs in this thread."""
+    gap = MIN_GAP
 
     def __init__(self, look, on_key):
         super().__init__(daemon=True)
@@ -1046,13 +1047,14 @@ class Device(threading.Thread):
 
     def upload(self, ql, i, force):
         """True when key i is done, False to try again later.
-        ponytail: the keys keep their images across unplugging, so they sit in the keyboard's flash and every upload
-        is a flash write. Unchanged images are never sent, and a key gets at most one image per MIN_GAP unless the user
-        asked for it (Übernehmen) or pressed it in the last 3 s. Plugins that redraw every second (clocks, CPU meters)
-        therefore update once a minute; raise MIN_GAP to spare the flash further."""
+        Firmware 1.32.0 (read statically): every SetImage erases and rewrites the key's fixed 4 KB sectors in the
+        numpad's SPI flash plus one shared table sector, no wear levelling, no display-only path. Unchanged images are
+        never sent, and a key gets at most one image per self.gap (Settings, default MIN_GAP) unless the user asked
+        for it (Übernehmen) or pressed it in the last 3 s. Plugins that redraw every second (clocks, CPU meters)
+        therefore update every self.gap seconds."""
         now = time.monotonic()
         old, t = self.sent.get(i, (None, -1e9))
-        if not force and now - t < MIN_GAP and now - self.pressed.get(i, -1e9) > 3:
+        if not force and now - t < self.gap and now - self.pressed.get(i, -1e9) > 3:
             return False
         img = self.look(i)
         jpeg = dm.key_jpeg(img)
@@ -1657,12 +1659,25 @@ class App:
             self.glabel.grid(row=5, column=0, columnspan=2, sticky='w', pady=(24, 4))
             for r, c in enumerate(self.gchk, 6):
                 c.grid(row=r, column=0, columnspan=2, sticky='w', pady=4)
+            ttk.Label(f, text=tr('Display keys')).grid(row=11, column=0, columnspan=2, sticky='w', pady=(24, 4))
+            g = ttk.Frame(f)
+            g.grid(row=12, column=0, columnspan=2, sticky='w', pady=4)
+            ttk.Label(g, text=tr('Plugin images at most every')).pack(side='left')
+            self.gap = tk.StringVar(value=str(self.cfg.get('image_gap', MIN_GAP)))
+            ttk.Spinbox(g, from_=10, to=86400, increment=60, width=7, textvariable=self.gap).pack(side='left', padx=6)
+            ttk.Label(g, text=tr('seconds')).pack(side='left')
+            ttk.Label(f, foreground='gray', wraplength=460, text=tr(
+                'Each new image is written to the keyboard\'s flash memory, which wears out over time. Shorter times '
+                'give fresher live values (clocks, CPU meters) but more wear. Minimum 10 s. Keys you press or apply '
+                'always update at once.')).grid(row=13, column=0, columnspan=2, sticky='w')
+            self.gap.trace_add('write', lambda *a: self.set_gap())
         if light_mount():  # no display keys, no Media Dock
             for i in (0, 4):
                 nb.items[i].pack_forget()
         nb.select(1 if light_mount() else 0)
         self.dev = Device(lambda i: render(self.look(self.keys[i])), self.on_key)
         self.dev.on_bound = self.bound_key
+        self.dev.gap = max(10, int(self.cfg.get('image_gap', MIN_GAP)))
         self.dev.dock_got = lambda im: self.ui.put(lambda: self.show_on_dock(im))
         self.dev.on_game = lambda: self.ui.put(self.game_changed)
         self.dev.on_model = lambda: self.ui.put(lambda: self.root.after(0, self.switch_model))  # not inside poll: it closes the window
@@ -2834,6 +2849,13 @@ class App:
         self.root.lift()
         self.root.focus_force()
 
+    def set_gap(self):  # Settings: seconds between plugin images on one key
+        try:
+            self.cfg['image_gap'] = self.dev.gap = max(10, int(self.gap.get()))
+        except ValueError:  # half typed: keep the old value
+            return
+        save(self.cfg)
+
     def set_updates(self):
         self.cfg['updates'] = self.upd.get()
         save(self.cfg)
@@ -3613,6 +3635,11 @@ if __name__ == '__main__':
         app.goto(-1)
         assert app.cfg['page'] == 1 and 'plugin action' in app.pi_lbl.cget('text')
         assert all(time.monotonic() - app.dev.pressed[i] < 5 for i in range(8))  # plugin images pass MIN_GAP
+        assert app.dev.gap == MIN_GAP == 600
+        app.gap.set('5'), app.gap.set('12x')  # too short -> 10 s; half typed -> kept
+        assert app.dev.gap == app.cfg['image_gap'] == 10
+        app.gap.set('300')
+        assert app.dev.gap == app.cfg['image_gap'] == 300
         app.goto(1, drop=True)
         assert app.cfg['pages'] and len(app.cfg['pages']) == 1 and app.cfg['page'] == 0
         assert app.tree.get_children() and app.tree.get_children(app.tree.get_children()[0])

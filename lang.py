@@ -340,6 +340,11 @@ DE = {
     'Brighter': 'Heller',
     'Darker': 'Dunkler',
     'Game Mode': 'Game Mode',
+    'Display keys': 'Display-Tasten',
+    'Plugin images at most every': 'Plugin-Bilder höchstens alle',
+    'seconds': 'Sekunden',
+    "Each new image is written to the keyboard's flash memory, which wears out over time. Shorter times give fresher live values (clocks, CPU meters) but more wear. Minimum 10 s. Keys you press or apply always update at once.":
+        'Jedes neue Bild wird in den Flash-Speicher der Tastatur geschrieben, der sich mit der Zeit abnutzt. Kürzere Zeiten zeigen Live-Werte (Uhr, CPU-Anzeige) aktueller, nutzen den Speicher aber stärker ab. Mindestens 10 s. Gedrückte oder übernommene Tasten aktualisieren immer sofort.',
     'Game Mode on / off': 'Game Mode an / aus',
     'blocks the Windows key and more; choose what under Settings': 'sperrt Windows-Taste und mehr, Auswahl in den Einstellungen',
     'Game Mode is on, blocked are:': 'Game Mode ist an, gesperrt sind:',
