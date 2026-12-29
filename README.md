@@ -72,6 +72,8 @@ GitHub issues, captures with the [capture kit](tools/lightmount-capture).
 - Import the lighting of an IO Center profile (`.ioprofile`), from a Dark Mount or a Light Mount.
 - LED mapping wizard for keys that have no LED assigned yet.
 
+![Lighting tab](docs/lighting.png)
+
 ### Macros
 - Macros are stored **on the keyboard** and work without this program.
 - Record keyboard and mouse, edit steps and delays, playback once / while held / repeat.
@@ -81,20 +83,24 @@ GitHub issues, captures with the [capture kit](tools/lightmount-capture).
   turn right), and macros go on M1–M5 only.
 - Assign a macro to a key or unbind it.
 
+![Key assignment tab](docs/keymap.png)
+
 ### Media Dock
 - Accent color, 12 / 24 h clock, idle screen (clock or your own image), idle and display-off times – stored on the dock.
 - While the program runs: the time, **what is playing** (Spotify, browser, … with cover art) and the current page as
   profile; the dock's ◀ ▶ arrows switch pages. The media keys on the dock work without any software.
 
+![Media Dock tab](docs/dock.png)
+
 ### Other
-- English and German UI (switch bottom right; default follows the Windows display language).
+- English and German UI (switch in *Settings*; default follows the Windows display language).
 - Closing the window hides it in the **system tray**; the keys keep working. Click the tray icon to open it again,
   right-click → *Quit* (or the **Quit** button) ends the program. Windows 11 may put new tray icons in the ^ overflow.
 - Privacy: key presses are evaluated only for the display keys, the Reactive preview (memory only) and while *you*
   record a macro or assign a key. Nothing is logged. OnyxIO makes no network requests of its own; only if you tick
   *Check for updates* it asks GitHub for the latest version number at start.
 
-![Lighting tab](docs/lighting.png)
+![Settings tab](docs/settings.png)
 
 ## Download (no Python needed)
 Get **`OnyxIO.exe`** from the [latest release](https://github.com/Moepchi/OnyxIO/releases/latest),
@@ -178,6 +184,8 @@ dort nicht. Rückmeldungen gern als GitHub-Issue, Mitschnitte mit dem [Mitschnit
 - **Game Mode** auf einer Taste: ein Druck schaltet um, mit je einem Bild für an und aus; was er sperrt (Windows-Tasten,
   Alt + Tab, …), steht in den Einstellungen (nur Dark Mount).
 
+![Tasten](docs/de-keys.png)
+
 ### Stream-Deck-Plugins
 - Führt Elgato-Stream-Deck-Plugins (SDK 2) auf den Displaytasten aus: Plugins der Stream-Deck-App werden automatisch
   gefunden, eigene kommen in den Ordner `plugins`.
@@ -206,6 +214,8 @@ dort nicht. Rückmeldungen gern als GitHub-Issue, Mitschnitte mit dem [Mitschnit
 - Beleuchtung aus einem IO-Center-Profil (`.ioprofile`) importieren, von Dark Mount oder Light Mount.
 - Assistent zum Zuordnen der LEDs.
 
+![Beleuchtung](docs/de-lighting.png)
+
 ### Makros
 - Makros liegen **auf der Tastatur** und funktionieren ohne dieses Programm.
 - Tastatur und Maus aufnehmen, Schritte und Pausen bearbeiten, abspielen einmal / solange gedrückt / wiederholen.
@@ -215,14 +225,18 @@ dort nicht. Rückmeldungen gern als GitHub-Issue, Mitschnitte mit dem [Mitschnit
   Light Mount zählt der Regler als drei Tasten (drücken, links, rechts), und Makros gehen nur auf M1–M5.
 - Makro einer Taste zuweisen oder lösen.
 
+![Tastenbelegung](docs/de-keymap.png)
+
 ### Media Dock
 - Menüfarbe, Uhr 12 / 24 h, Leerlaufgrafik (Uhr oder eigenes Bild), Zeiten für Leerlauf und Display aus – liegen auf
   dem Dock.
 - Solange das Programm läuft: Uhrzeit, **was gerade läuft** (Spotify, Browser, … mit Cover) und die aktuelle Seite als
   Profil; die Pfeile ◀ ▶ am Dock blättern die Seiten. Die Medientasten am Dock gehen auch ohne Software.
 
+![Media Dock](docs/de-dock.png)
+
 ### Sonstiges
-- Oberfläche auf Englisch und Deutsch (unten rechts umschalten; Standard folgt der Windows-Anzeigesprache).
+- Oberfläche auf Englisch und Deutsch (in den *Einstellungen* umschalten; Standard folgt der Windows-Anzeigesprache).
 - Fenster schließen legt es in den **Infobereich (Tray)**; die Tasten funktionieren weiter. Klick aufs Tray-Icon
   öffnet es wieder, Rechtsklick → *Beenden* (oder der Knopf **Beenden**) beendet das Programm. Windows 11 legt neue
   Tray-Icons eventuell unter ^ ab.
@@ -230,6 +244,8 @@ dort nicht. Rückmeldungen gern als GitHub-Issue, Mitschnitte mit dem [Mitschnit
   *du* ein Makro aufnimmst oder eine Taste zuweist ausgewertet. Nichts wird protokolliert. OnyxIO stellt von sich aus
   keine Netzwerkanfragen; nur wenn du *Nach Updates suchen* anhakst, fragt es beim Start GitHub nach der neuesten
   Versionsnummer.
+
+![Einstellungen](docs/de-settings.png)
 
 ## Download (ohne Python)
 **`OnyxIO.exe`** aus dem [neuesten Release](https://github.com/Moepchi/OnyxIO/releases/latest) laden,
