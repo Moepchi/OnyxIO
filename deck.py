@@ -1490,8 +1490,7 @@ class App:
             root.iconbitmap(default=ICON) if WIN else root.iconphoto(True, ImageTk.PhotoImage(Image.open(ICON)))
         except (tk.TclError, OSError):
             pass
-        # keeps running in the tray like the Stream Deck app; Linux: not every desktop shows a tray, so minimize instead
-        root.protocol('WM_DELETE_WINDOW', root.withdraw if WIN else root.iconify)
+        root.protocol('WM_DELETE_WINDOW', self.minimize_to_tray)
         self.tray = None
         head = tk.Frame(root, bg=SIDE, padx=16, pady=10)
         head.grid(row=0, column=0, sticky='we')
@@ -2835,6 +2834,7 @@ class App:
         return True
 
     def tray_start(self):  # tray icon: click = show the window, menu = show / quit
+        import platform
         import pystray
         show = lambda: self.ui.put(self.show)
         self.tray = pystray.Icon('darkmount', Image.open(ICON), 'OnyxIO', pystray.Menu(
@@ -2842,12 +2842,33 @@ class App:
             pystray.MenuItem(tr('Quit'), lambda: self.ui.put(lambda: self.root.after(0, self.root.destroy)))))
         if WIN:  # pystray answers every message it doesn't know with 0, for WM_QUERYENDSESSION that means "don't shut down"
             self.tray._message_handlers[0x11] = lambda w, l: 1
-        self.tray.run_detached()
+
+        if platform.system() != 'Linux':
+            self.tray.run_detached()
+        else:
+            # Run the icon mainloop in a separate thread because tkinter
+            # on linux is not GObject based!
+            # pystray doc, 1.4.2
+            pys_thread = threading.Thread(target=self.tray.run)
+            pys_thread.daemon = True
+            pys_thread.start()
 
     def show(self):
         self.root.deiconify()
         self.root.lift()
+        self.root.attributes('-topmost', True)
+        self.root.after_idle(root.attributes, '-topmost', False)
         self.root.focus_force()
+
+    # taken from
+    # https://www.pythontutorial.net/tkinter/tkinter-system-tray/
+    def minimize_to_tray(self):
+        # keeps running in the tray like the Stream Deck app;
+        # Linux: not every desktop shows a tray, so minimize instead
+        if self.tray.HAS_MENU:
+            self.root.withdraw()
+        else:
+            self.root.iconify()
 
     def set_gap(self):  # Settings: seconds between plugin images on one key
         try:
@@ -3736,7 +3757,7 @@ if __name__ == '__main__':
         app = App(root)
         app.tray_start()
         if '--min' in sys.argv:
-            root.withdraw() if WIN else root.iconify()
+            app.minimize_to_tray()
         root.mainloop()
         app.tray.stop()
         app.pi_close()
