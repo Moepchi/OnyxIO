@@ -11,6 +11,8 @@
   <img alt="status" src="https://img.shields.io/badge/status-public%20beta-dfb317">
 </p>
 
+<p align="center"><a href="https://apps.microsoft.com/detail/9NRD7LWPDMGF?mode=direct"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get it from Microsoft"></a></p>
+
 # OnyxIO
 
 *Formerly Dark Mount Deck.* A lean, open replacement for IO Center for the **be quiet! Dark Mount** keyboard on Windows (Linux experimental): the eight display keys
