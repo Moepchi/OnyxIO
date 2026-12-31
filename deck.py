@@ -2834,7 +2834,6 @@ class App:
         return True
 
     def tray_start(self):  # tray icon: click = show the window, menu = show / quit
-        import platform
         import pystray
         show = lambda: self.ui.put(self.show)
         self.tray = pystray.Icon('darkmount', Image.open(ICON), 'OnyxIO', pystray.Menu(
@@ -2842,30 +2841,19 @@ class App:
             pystray.MenuItem(tr('Quit'), lambda: self.ui.put(lambda: self.root.after(0, self.root.destroy)))))
         if WIN:  # pystray answers every message it doesn't know with 0, for WM_QUERYENDSESSION that means "don't shut down"
             self.tray._message_handlers[0x11] = lambda w, l: 1
-
-        if platform.system() != 'Linux':
             self.tray.run_detached()
-        else:
-            # Run the icon mainloop in a separate thread because tkinter
-            # on linux is not GObject based!
-            # pystray doc, 1.4.2
-            pys_thread = threading.Thread(target=self.tray.run)
-            pys_thread.daemon = True
-            pys_thread.start()
+        else:  # Tk is not GObject based, so the tray gets its own loop (pystray docs 1.4.2)
+            threading.Thread(target=self.tray.run, daemon=True).start()
 
     def show(self):
         self.root.deiconify()
         self.root.lift()
         self.root.attributes('-topmost', True)
-        self.root.after_idle(root.attributes, '-topmost', False)
+        self.root.after_idle(self.root.attributes, '-topmost', False)
         self.root.focus_force()
 
-    # taken from
-    # https://www.pythontutorial.net/tkinter/tkinter-system-tray/
-    def minimize_to_tray(self):
-        # keeps running in the tray like the Stream Deck app;
-        # Linux: not every desktop shows a tray, so minimize instead
-        if self.tray.HAS_MENU:
+    def minimize_to_tray(self):  # keeps running in the tray like the Stream Deck app; a tray without menu: minimize
+        if self.tray and self.tray.HAS_MENU:
             self.root.withdraw()
         else:
             self.root.iconify()
