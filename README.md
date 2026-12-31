@@ -103,7 +103,11 @@ GitHub issues, captures with the [capture kit](tools/lightmount-capture).
 ![Settings tab](docs/settings.png)
 
 ## Download (no Python needed)
-Get **`OnyxIO.exe`** from the [latest release](https://github.com/Moepchi/OnyxIO/releases/latest),
+<a href="https://apps.microsoft.com/detail/9NRD7LWPDMGF?mode=direct"><img src="https://get.microsoft.com/images/en-us%20dark.svg" width="200" alt="Get it from Microsoft"></a>
+
+**Microsoft Store:** signed, updates itself, no SmartScreen warning. Settings live in `%LOCALAPPDATA%\OnyxIO`.
+
+**Or the exe:** Get **`OnyxIO.exe`** from the [latest release](https://github.com/Moepchi/OnyxIO/releases/latest),
 put it in a folder of its own and start it. `deck.json`, `deck.log` and the `plugins` folder are created next to it.
 Windows SmartScreen may warn because the file is not signed: *More info → Run anyway*. The exe is built by GitHub
 Actions straight from the tagged source – see the **[Code signing policy](https://github.com/Moepchi/OnyxIO/wiki/Code-signing-policy)**.
@@ -248,7 +252,11 @@ dort nicht. Rückmeldungen gern als GitHub-Issue, Mitschnitte mit dem [Mitschnit
 ![Einstellungen](docs/de-settings.png)
 
 ## Download (ohne Python)
-**`OnyxIO.exe`** aus dem [neuesten Release](https://github.com/Moepchi/OnyxIO/releases/latest) laden,
+<a href="https://apps.microsoft.com/detail/9NRD7LWPDMGF?mode=direct"><img src="https://get.microsoft.com/images/de%20dark.svg" width="200" alt="Bei Microsoft herunterladen"></a>
+
+**Microsoft Store:** signiert, aktualisiert sich selbst, keine SmartScreen-Warnung. Die Einstellungen liegen in `%LOCALAPPDATA%\OnyxIO`.
+
+**Oder die exe:** **`OnyxIO.exe`** aus dem [neuesten Release](https://github.com/Moepchi/OnyxIO/releases/latest) laden,
 in einen eigenen Ordner legen und starten. `deck.json`, `deck.log` und der Ordner `plugins` entstehen daneben.
 Windows SmartScreen kann warnen, weil die Datei nicht signiert ist: *Weitere Informationen → Trotzdem ausführen*. Die
 exe baut GitHub Actions direkt aus dem getaggten Quellcode – siehe die **[Code signing policy](https://github.com/Moepchi/OnyxIO/wiki/Code-signing-policy#richtlinie-zur-code-signatur-deutsch)**.
